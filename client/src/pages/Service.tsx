@@ -1,11 +1,13 @@
 import { trpc } from "@/lib/trpc";
-import { useEffect, useRef, useState } from "react";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   Check,
   CircleHelp,
   Contact,
   FileBarChart,
   Inbox,
+  LogOut,
   MessageCircle,
   Bot,
   Send,
@@ -44,8 +46,81 @@ type Tab =
 
 const SERVICE_SIDEBAR_STORAGE_KEY = "crm-service-sidebar-collapsed";
 
+function LoginScreen({ sessionError }: { sessionError?: string }) {
+  const utils = trpc.useUtils();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const login = trpc.auth.login.useMutation({
+    onSuccess: async () => {
+      await utils.auth.me.invalidate();
+    },
+  });
+
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    login.mutate({ email: email.trim().toLowerCase(), password });
+  };
+
+  return (
+    <main className="service-auth-screen">
+      <section
+        className="service-auth-card"
+        aria-labelledby="service-auth-title"
+      >
+        <img
+          className="service-auth-logo"
+          src="/branding/logo-padrao.png"
+          alt="Grupo ABR"
+        />
+        <span className="service-auth-kicker">ACESSO SEGURO</span>
+        <h1 id="service-auth-title">Entre na sua conta</h1>
+        <p className="service-auth-description">
+          Use suas credenciais para acessar o CRM Grupo ABR.
+        </p>
+        {sessionError && (
+          <p className="service-auth-error" role="alert">
+            {sessionError}
+          </p>
+        )}
+        <form className="service-auth-form" onSubmit={submit}>
+          <label htmlFor="service-login-email">E-mail</label>
+          <input
+            id="service-login-email"
+            type="email"
+            autoComplete="username"
+            value={email}
+            onChange={event => setEmail(event.target.value)}
+            required
+          />
+          <label htmlFor="service-login-password">Senha</label>
+          <input
+            id="service-login-password"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={event => setPassword(event.target.value)}
+            required
+          />
+          {login.error && (
+            <p className="service-auth-error" role="alert">
+              {login.error.data?.code === "UNAUTHORIZED"
+                ? "E-mail ou senha inválidos."
+                : "Não foi possível entrar. Verifique a conexão e tente novamente."}
+            </p>
+          )}
+          <button type="submit" disabled={login.isPending}>
+            {login.isPending ? "Entrando..." : "Entrar"}
+          </button>
+        </form>
+      </section>
+    </main>
+  );
+}
+
 export default function Service() {
+  const { user, loading, error: authError, logout } = useAuth();
   const [tab, setTab] = useState<Tab>("conversas");
+  const [logoutError, setLogoutError] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => localStorage.getItem(SERVICE_SIDEBAR_STORAGE_KEY) === "true",
   );
@@ -59,7 +134,7 @@ export default function Service() {
     bots: "Bots",
     configuracoes: "Configurações",
   }[tab];
-  const isAdmin = trpc.auth.me.useQuery().data?.role === "admin";
+  const isAdmin = user?.role === "admin";
   const radarFrame = useRef<HTMLIFrameElement>(null);
   const [radarReady, setRadarReady] = useState(false);
   const [radarExpanded, setRadarExpanded] = useState(false);
@@ -85,6 +160,14 @@ export default function Service() {
     localStorage.setItem(SERVICE_SIDEBAR_STORAGE_KEY, String(sidebarCollapsed));
     if (sidebarCollapsed) setRadarExpanded(false);
   }, [sidebarCollapsed]);
+  const handleLogout = async () => {
+    setLogoutError(null);
+    try {
+      await logout();
+    } catch {
+      setLogoutError("Não foi possível encerrar a sessão. Tente novamente.");
+    }
+  };
   const go = (value: Tab) => {
     if (value === tab) {
       if (value === "radar") setRadarExpanded(expanded => !expanded);
@@ -95,6 +178,26 @@ export default function Service() {
     setRadarView("overview");
     setTab(value);
   };
+  if (loading) {
+    return (
+      <main className="service-auth-screen" aria-live="polite">
+        <p className="service-auth-loading">
+          {user ? "Encerrando sua sessão..." : "Verificando sua sessão..."}
+        </p>
+      </main>
+    );
+  }
+  if (!user) {
+    return (
+      <LoginScreen
+        sessionError={
+          authError
+            ? "Não foi possível confirmar sua sessão. Verifique a conexão e tente novamente."
+            : undefined
+        }
+      />
+    );
+  }
   const radarItems = [
     {
       view: "overview",
@@ -252,9 +355,47 @@ export default function Service() {
             <span className="service-kicker">GRUPO ABR / ATENDIMENTO</span>
             <h1>{title}</h1>
           </div>
-          <span className="service-status">
-            <i /> Serviço ativo
-          </span>
+          <div className="service-topbar-account-area">
+            <span className="service-status">
+              <i /> Serviço ativo
+            </span>
+            <div className="service-profile">
+              <span className="service-profile-avatar" aria-hidden="true">
+                {(user.name?.trim() || user.email || "U")
+                  .split(/\s+/)
+                  .slice(0, 2)
+                  .map(part => part[0])
+                  .join("")
+                  .toUpperCase()}
+              </span>
+              <div className="service-profile-copy">
+                <strong>{user.name?.trim() || user.email || "Usuário"}</strong>
+                <span>{user.email}</span>
+                <small>
+                  Perfil ativo ·{" "}
+                  {user.role === "admin"
+                    ? "Administrador"
+                    : user.role === "supervisor"
+                      ? "Supervisor"
+                      : "Operador"}
+                </small>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="service-logout-button"
+              onClick={() => void handleLogout()}
+              aria-label="Sair da conta"
+            >
+              <LogOut size={15} />
+              Sair
+            </button>
+            {logoutError && (
+              <span className="service-logout-error" role="alert">
+                {logoutError}
+              </span>
+            )}
+          </div>
         </header>
 
         {tab === "conversas" && <ConversationsWorkspace />}
