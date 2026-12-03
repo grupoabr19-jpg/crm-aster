@@ -1,0 +1,10 @@
+[Unit]
+Description=Monitoramento do CRM ABR
+After=network-online.target abr-crm-aster.service
+
+[Service]
+Type=oneshot
+User=opc
+ExecStart=/opt/abr-crm-aster/crm-healthcheck.sh
+NoNewPrivileges=true
+PrivateTmp=true

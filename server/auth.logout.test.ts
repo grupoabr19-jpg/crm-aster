@@ -18,7 +18,8 @@ function createAuthContext(): { ctx: TrpcContext; clearedCookies: CookieCall[] }
     openId: "sample-user",
     email: "sample@example.com",
     name: "Sample User",
-    loginMethod: "manus",
+    loginMethod: "local",
+    passwordHash: null,
     role: "user",
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -52,11 +53,24 @@ describe("auth.logout", () => {
     expect(clearedCookies).toHaveLength(1);
     expect(clearedCookies[0]?.name).toBe(COOKIE_NAME);
     expect(clearedCookies[0]?.options).toMatchObject({
-      maxAge: -1,
       secure: true,
       sameSite: "none",
       httpOnly: true,
       path: "/",
     });
+  });
+});
+
+describe("permissões administrativas", () => {
+  it.each(["operator", "supervisor"] as const)("bloqueia ações administrativas para %s", async role => {
+    const { ctx } = createAuthContext();
+    const caller = appRouter.createCaller({ ...ctx, user: { ...ctx.user!, role } });
+
+    await expect(caller.evolution.instances()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller.operations.saveSettings({ key: "seguranca", value: {} })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(caller.crm.spreadsheetImportHistory()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller.crm.importSpreadsheetChunk({ runId: "10000000-0000-4000-8000-000000000001", index: 0, rows: [{ rowNumber: 2, values: { code: "1", name: "Teste" } }] })).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 });

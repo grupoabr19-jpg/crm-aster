@@ -1,0 +1,406 @@
+.import-settings-layout {
+  height: calc(100vh - 78px);
+  min-height: 0;
+  overflow: hidden !important;
+  padding-top: 18px !important;
+  padding-bottom: 18px !important;
+}
+.import-settings-layout > .settings-nav {
+  height: max-content;
+}
+.import-settings-layout > .settings-panel {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 18px;
+  scrollbar-gutter: stable;
+}
+.contact-import-open {
+  height: calc(100vh - 78px);
+  overflow-y: auto !important;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.import-workspace {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.import-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.import-heading > div:last-child:not(:first-child) {
+  display: flex;
+  max-width: 430px;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  color: #65738d;
+  text-align: right;
+}
+.import-heading h3 {
+  margin: 4px 0;
+  color: #202d48;
+  font-size: 18px;
+}
+.import-heading p {
+  margin: 5px 0 0;
+  color: #8490a5;
+  font-size: 10px;
+}
+.import-fieldset {
+  display: grid;
+  gap: 13px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.import-upload {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 64px;
+  padding: 12px 15px;
+  border: 1px dashed #b8c4da;
+  border-radius: 10px;
+  background: #f9fbff;
+}
+.import-upload strong,
+.import-upload small {
+  display: block;
+}
+.import-upload strong {
+  color: #293650;
+  font-size: 11px;
+}
+.import-upload small {
+  margin-top: 4px;
+  color: #8a96aa;
+  font-size: 9px;
+}
+.import-source-grid {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.4fr) minmax(130px, 0.55fr) minmax(
+      210px,
+      1fr
+    );
+  gap: 10px;
+}
+.import-source-grid label,
+.import-mapping-field {
+  display: grid;
+  gap: 5px;
+  color: #35415a;
+  font-size: 10px;
+  font-weight: 650;
+}
+.import-source-grid select,
+.import-source-grid input,
+.import-mapping-field select {
+  width: 100%;
+  height: 38px;
+  padding: 0 11px;
+  border: 1px solid #d8dfeb;
+  border-radius: 7px;
+  background: #fff;
+  color: #263650;
+  font: inherit;
+  outline: 0;
+}
+.import-source-grid select:focus,
+.import-source-grid input:focus,
+.import-mapping-field select:focus {
+  border-color: #7e91cc;
+  box-shadow: 0 0 0 3px #5278e914;
+}
+.import-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #67758c;
+  font-size: 9px;
+}
+.import-margin-options {
+  grid-template-columns: repeat(2, minmax(180px, 280px));
+}
+.import-block {
+  min-width: 0;
+  border: 1px solid #dfe5ef;
+  border-radius: 10px;
+  background: #fff;
+}
+.import-block > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 11px 14px;
+  border-bottom: 1px solid #edf0f5;
+}
+.import-block > header > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.import-block > header strong {
+  color: #16243e;
+  font-size: 11px;
+  letter-spacing: 0.2px;
+  text-transform: uppercase;
+}
+.import-block > header span {
+  color: #07875b;
+  font-size: 9px;
+}
+.import-block > header small {
+  color: #929db2;
+  font-size: 9px;
+}
+.import-mapping-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(150px, 1fr));
+  gap: 11px 12px;
+  padding: 13px 14px;
+}
+.import-mapping-field > span {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+.import-mapping-field small {
+  color: #9ba5b7;
+  font-size: 8px;
+  font-weight: 500;
+}
+.import-mapping-field small:not(:first-child) {
+  color: #e34e4e;
+  font-weight: 700;
+}
+.import-extra-fields {
+  margin: 0 14px 13px;
+  border-top: 1px solid #edf0f5;
+}
+.import-extra-fields > summary {
+  padding: 10px 0;
+  color: #56657e;
+  font-size: 9px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.import-extra-fields[open] > .import-mapping-grid {
+  padding: 3px 0 12px;
+}
+.import-preview-scroll {
+  max-height: 235px;
+  overflow: auto;
+}
+.import-preview-scroll table {
+  min-width: max-content;
+  table-layout: fixed;
+}
+.import-preview-scroll th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 34px;
+  max-width: 230px;
+  padding: 0 12px;
+  background: #f7f9fc;
+  color: #3f4c65;
+  font-size: 9px;
+}
+.import-preview-scroll td {
+  height: 34px;
+  max-width: 230px;
+  padding: 6px 12px;
+  overflow: hidden;
+  color: #596881;
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.import-preview-scroll th:first-child,
+.import-preview-scroll td:first-child {
+  position: sticky;
+  left: 0;
+  width: 42px;
+  background: #f7f9fc;
+  color: #8b97aa;
+}
+.import-submit {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  padding-top: 1px;
+}
+.import-submit span {
+  color: #7e8a9e;
+  font-size: 9px;
+}
+.import-errors {
+  padding: 9px 12px;
+  border: 1px solid #f2c7c7;
+  border-radius: 8px;
+  background: #fff6f6;
+}
+.import-errors p {
+  margin: 3px 0;
+  color: #b43d3d;
+  font-size: 9px;
+}
+.import-pending {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid #f0d7ae;
+  border-radius: 9px;
+  background: #fffaf2;
+}
+.import-pending strong {
+  color: #6d4e1e;
+  font-size: 11px;
+}
+.import-pending p {
+  margin: 3px 0 0;
+  color: #907249;
+  font-size: 9px;
+}
+.import-pending > div:last-child {
+  display: flex;
+  gap: 7px;
+}
+.import-progress {
+  padding: 13px;
+}
+.import-progress progress {
+  width: 100%;
+  accent-color: #5278e9;
+}
+.import-progress p {
+  margin: 6px 0 0;
+  color: #65738a;
+  font-size: 9px;
+}
+.import-result,
+.import-history {
+  padding: 0 14px;
+}
+.import-result > summary,
+.import-history > summary {
+  padding: 12px 0;
+  color: #293650;
+  font-size: 11px;
+  font-weight: 750;
+  cursor: pointer;
+}
+.import-result-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(100px, 1fr));
+  gap: 8px;
+  margin: 3px 0 12px;
+}
+.import-result-grid div {
+  padding: 9px;
+  border-radius: 7px;
+  background: #f5f7fb;
+}
+.import-result-grid dt {
+  color: #7d899c;
+  font-size: 8px;
+}
+.import-result-grid dd {
+  margin: 3px 0 0;
+  color: #293b70;
+  font-size: 16px;
+  font-weight: 750;
+}
+.import-history ul {
+  display: grid;
+  gap: 0;
+  padding: 0 0 12px;
+  margin: 0;
+  list-style: none;
+}
+.import-history li {
+  display: grid;
+  grid-template-columns: minmax(130px, 1fr) minmax(180px, 1.4fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+  border-top: 1px solid #edf0f5;
+  font-size: 9px;
+}
+.import-history li button {
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: #385fcf;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.import-history li span {
+  overflow: hidden;
+  color: #7a879b;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.import-history li b {
+  color: #5c6980;
+  font-size: 9px;
+}
+@media (max-width: 1150px) {
+  .import-mapping-grid {
+    grid-template-columns: repeat(3, minmax(150px, 1fr));
+  }
+  .import-result-grid {
+    grid-template-columns: repeat(3, minmax(100px, 1fr));
+  }
+}
+@media (max-width: 900px) {
+  .import-settings-layout {
+    height: auto;
+    overflow: visible !important;
+  }
+  .import-settings-layout > .settings-panel {
+    overflow: visible;
+  }
+  .import-source-grid,
+  .import-mapping-grid {
+    grid-template-columns: repeat(2, minmax(140px, 1fr));
+  }
+}
+@media (max-width: 620px) {
+  .import-upload,
+  .import-pending,
+  .import-submit {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .import-source-grid,
+  .import-mapping-grid,
+  .import-result-grid {
+    grid-template-columns: 1fr;
+  }
+  .import-block > header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .import-block > header > div {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .import-history li {
+    grid-template-columns: 1fr;
+  }
+  .import-preview-scroll {
+    max-height: 280px;
+  }
+}

@@ -111,3 +111,12 @@ temp/
 
 # Manus version file (auto-generated, not part of source)
 client/public/__manus__/version.json
+
+# Local portable runtime (never commit binaries)
+tools/node-v24.22.3-win-x64/
+tools/node-v24.22.3-win-x64.zip
+
+# Local credentials and login payloads
+/chaves/
+/chaves erradas/
+/login-payload.json

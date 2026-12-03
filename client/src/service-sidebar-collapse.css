@@ -1,0 +1,123 @@
+.service-sidebar,
+.service-main {
+  transition:
+    width .2s ease,
+    margin-left .2s ease,
+    padding .2s ease;
+}
+
+.service-brand {
+  min-width: 0;
+  padding-right: 4px;
+}
+
+.service-brand-copy {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.service-brand-copy strong,
+.service-brand-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.service-sidebar-toggle {
+  display: grid;
+  flex: 0 0 30px;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #fff;
+}
+
+.service-sidebar-toggle:hover {
+  background: #ffffff25;
+}
+
+.service-sidebar-toggle:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.service-sidebar nav button {
+  min-width: 0;
+}
+
+.service-nav-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.service-shell-collapsed .service-sidebar {
+  width: 72px;
+  padding-right: 9px;
+  padding-left: 9px;
+}
+
+.service-shell-collapsed .service-brand {
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 0 24px;
+}
+
+.service-shell-collapsed .service-brand img {
+  width: 40px;
+  height: 40px;
+}
+
+.service-shell-collapsed .service-brand-copy,
+.service-shell-collapsed .service-nav-label,
+.service-shell-collapsed .service-help span {
+  display: none;
+}
+
+.service-shell-collapsed .service-sidebar-toggle {
+  flex-basis: 36px;
+  width: 36px;
+}
+
+.service-shell-collapsed .service-sidebar nav button {
+  justify-content: center;
+  gap: 0;
+  padding-right: 0;
+  padding-left: 0;
+}
+
+.service-shell-collapsed .service-divider {
+  margin-right: 3px;
+  margin-left: 3px;
+}
+
+.service-shell-collapsed .service-help {
+  justify-content: center;
+  padding-right: 0;
+  padding-left: 0;
+}
+
+.service-shell-collapsed .service-main {
+  width: calc(100vw - 72px);
+  margin-left: 72px;
+}
+
+@media (max-width: 900px) {
+  .service-sidebar,
+  .service-main {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .service-sidebar,
+  .service-main {
+    transition: none;
+  }
+}

@@ -1,0 +1,11 @@
+[Unit]
+Description=Backup diário do CRM ABR
+
+[Timer]
+OnCalendar=*-*-* 03:15:00 America/Sao_Paulo
+Persistent=true
+RandomizedDelaySec=10m
+Unit=abr-crm-backup.service
+
+[Install]
+WantedBy=timers.target

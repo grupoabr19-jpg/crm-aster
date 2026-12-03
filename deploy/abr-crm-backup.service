@@ -1,0 +1,13 @@
+[Unit]
+Description=Backup validado do PostgreSQL do CRM ABR
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=opc
+EnvironmentFile=/opt/abr-crm-aster/.env
+ExecStart=/opt/abr-crm-aster/crm-backup.sh
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=true
+PrivateTmp=true

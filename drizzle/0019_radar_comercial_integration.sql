@@ -1,0 +1,17 @@
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS postal_code varchar(16);
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS address text;
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS trade_name text;
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS primary_cnae varchar(7);
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS cnae_description text;
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS latitude numeric(10,7);
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS longitude numeric(10,7);
+ALTER TABLE commercial_regions ADD COLUMN IF NOT EXISTS hub_city text;
+ALTER TABLE commercial_regions ADD COLUMN IF NOT EXISTS hub_state varchar(2);
+ALTER TABLE commercial_regions ADD COLUMN IF NOT EXISTS hub_latitude numeric(10,7);
+ALTER TABLE commercial_regions ADD COLUMN IF NOT EXISTS hub_longitude numeric(10,7);
+CREATE TABLE IF NOT EXISTS radar_routes (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), organization_id uuid NOT NULL REFERENCES organizations(id), name text NOT NULL, route_date date NOT NULL, seller_name text, region_id uuid REFERENCES commercial_regions(id), status varchar(24) NOT NULL DEFAULT 'draft', origin_name text, origin_city text, origin_state varchar(2), origin_latitude numeric(10,7), origin_longitude numeric(10,7), destination_name text, destination_city text, destination_state varchar(2), destination_latitude numeric(10,7), destination_longitude numeric(10,7), created_by text, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS radar_route_stops (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), route_id uuid NOT NULL REFERENCES radar_routes(id) ON DELETE CASCADE, contact_id uuid NOT NULL REFERENCES contacts(id), sequence_number integer NOT NULL, appointment_at timestamptz, planned_duration_minutes integer NOT NULL DEFAULT 30, status varchar(24) NOT NULL DEFAULT 'planned', notes text, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(route_id,sequence_number));
+CREATE TABLE IF NOT EXISTS radar_visits (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), contact_id uuid NOT NULL REFERENCES contacts(id), route_id uuid REFERENCES radar_routes(id) ON DELETE SET NULL, seller_name text NOT NULL, visited_at timestamptz NOT NULL DEFAULT now(), result text NOT NULL, next_action text, notes text, latitude numeric(10,7), longitude numeric(10,7), created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS radar_routes_date_idx ON radar_routes(route_date,status);
+CREATE INDEX IF NOT EXISTS radar_route_stops_contact_idx ON radar_route_stops(contact_id);
+CREATE INDEX IF NOT EXISTS radar_visits_contact_idx ON radar_visits(contact_id,visited_at DESC);

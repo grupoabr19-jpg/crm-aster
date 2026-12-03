@@ -1,0 +1,23 @@
+[Unit]
+Description=Descoberta de prospects por CNAE nos Dados Abertos da RFB
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=opc
+WorkingDirectory=/opt/abr-crm-aster/prospect-discovery
+EnvironmentFile=/opt/abr-crm-aster/.env
+Environment=DISCOVERY_MAX_CNAES=40
+Environment=DISCOVERY_MAX_PROSPECTS=5000
+Environment=TMPDIR=/opt/abr-crm-aster/discovery-work
+ExecStart=/opt/abr-crm-aster/prospect-discovery/.venv/bin/python /opt/abr-crm-aster/prospect-discovery/scripts/discover_prospects.py
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=700M
+NoNewPrivileges=true
+PrivateTmp=false
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

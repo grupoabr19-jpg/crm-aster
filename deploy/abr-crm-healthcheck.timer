@@ -1,0 +1,11 @@
+[Unit]
+Description=Health check periódico do CRM ABR
+
+[Timer]
+OnBootSec=2m
+OnUnitActiveSec=5m
+AccuracySec=30s
+Unit=abr-crm-healthcheck.service
+
+[Install]
+WantedBy=timers.target

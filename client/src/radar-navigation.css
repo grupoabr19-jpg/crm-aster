@@ -1,0 +1,44 @@
+.service-sidebar .crm-radar-chevron {
+  margin-left: auto;
+}
+
+.service-sidebar [aria-expanded="true"] > .crm-radar-chevron {
+  transform: rotate(180deg);
+}
+
+.service-sidebar .crm-radar-nav {
+  margin: 0 0 4px 20px;
+  padding-left: 8px;
+  border-left: 1px solid #ffffff40;
+}
+
+.service-sidebar nav .crm-radar-nav button {
+  width: 100%;
+  min-height: 32px;
+  padding-block: 6px;
+}
+
+.service-sidebar nav .crm-radar-nav button[aria-current="page"] {
+  background: #ffffff25;
+  font-weight: 700;
+}
+
+.service-main:has(.crm-radar-frame) {
+  display: flex;
+  flex-direction: column;
+}
+
+.crm-radar-frame {
+  flex: 1;
+  display: block;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+}
+
+@media (max-width: 900px) {
+  .crm-radar-frame {
+    flex: none;
+    height: 100dvh;
+  }
+}

@@ -1,0 +1,11 @@
+.access-management{display:grid;gap:14px}
+.access-create-form{padding:22px}
+.access-form-footer{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:18px}
+.access-form-footer p{margin:0;color:#77849a;font-size:13px;line-height:1.5}
+.access-feedback{margin:0;padding:10px 12px;border-radius:8px;font-size:13px}
+.access-feedback.error{background:#fff1f2;color:#b03849}
+.access-feedback.success{background:#effaf4;color:#208258}
+.access-users-table .settings-table-head,.access-users-table .settings-table-row{grid-template-columns:minmax(240px,1fr) minmax(180px,230px) 100px}
+.access-password-note{display:flex;align-items:center;gap:8px;color:#77849a;font-size:13px}
+.access-password-note svg{flex:0 0 auto;color:#5278e9}
+@media(max-width:760px){.access-form-footer{align-items:flex-start;flex-direction:column}}

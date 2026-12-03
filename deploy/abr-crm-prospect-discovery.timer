@@ -1,0 +1,11 @@
+[Unit]
+Description=Atualização mensal de prospects por CNAE/RFB
+
+[Timer]
+OnCalendar=*-*-05 02:10:00 America/Sao_Paulo
+Persistent=true
+RandomizedDelaySec=30m
+Unit=abr-crm-prospect-discovery.service
+
+[Install]
+WantedBy=timers.target

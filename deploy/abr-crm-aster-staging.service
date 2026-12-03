@@ -1,0 +1,16 @@
+[Unit]
+Description=ABR CRM Aster - Homologação
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=opc
+WorkingDirectory=/opt/abr-crm-aster-staging/current
+EnvironmentFile=/opt/abr-crm-aster-staging/.env
+Environment=NODE_ENV=production
+Environment=PORT=3100
+ExecStart=/usr/local/bin/node dist/index.js
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
