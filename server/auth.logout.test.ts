@@ -21,6 +21,8 @@ function createAuthContext(): { ctx: TrpcContext; clearedCookies: CookieCall[] }
     loginMethod: "local",
     passwordHash: null,
     role: "user",
+    availabilityStatus: "available",
+    lastSeenAt: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     lastSignedIn: new Date(),
@@ -66,7 +68,6 @@ describe("permissões administrativas", () => {
     const { ctx } = createAuthContext();
     const caller = appRouter.createCaller({ ...ctx, user: { ...ctx.user!, role } });
 
-    await expect(caller.evolution.instances()).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(caller.operations.saveSettings({ key: "seguranca", value: {} })).rejects.toMatchObject({
       code: "FORBIDDEN",
     });

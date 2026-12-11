@@ -48,6 +48,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .brand-lockup span, .auth-brand span { display: block; margin-top: 3px; color: #8991a2; font-size: 11px; }
 .workspace-label { padding: 4px 9px 10px; color: #a0a6b4; font-size: 9px; font-weight: 800; letter-spacing: 1.1px; }
 .primary-nav { display: grid; gap: 5px; }
+.service-subnav-item{min-height:36px!important;margin-left:28px;padding:0 10px!important;border-left:1px solid #ffffff55!important;border-radius:0 8px 8px 0!important;color:#dce4ff!important;font-size:11px!important}.service-subnav-item:hover,.service-subnav-item.active{background:#ffffff20!important;color:#fff!important;font-weight:700}
 .nav-item { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 42px; padding: 0 11px; border: 0; border-radius: 9px; background: transparent; color: #657087; text-align: left; font-size: 12px; font-weight: 550; transition: background .16s ease, color .16s ease; }
 .nav-item:hover { background: #f5f6fb; color: var(--abr-blue); }
 .nav-item.active { position: relative; background: #eef0fa; color: var(--abr-blue); font-weight: 700; }

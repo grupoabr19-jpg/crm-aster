@@ -15,7 +15,7 @@ export async function getSystemHealth() {
   }
   try {
     const before = Date.now();
-    await evolutionApi.connectionState();
+    await evolutionApi.listInstances();
     components.evolution = { status: "ok", latencyMs: Date.now() - before };
   } catch (error) {
     components.evolution = { status: "error", latencyMs: Date.now() - started, message: error instanceof Error ? error.message.slice(0, 180) : "falha" };

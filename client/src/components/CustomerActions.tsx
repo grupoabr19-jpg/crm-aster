@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
+import OrderDraftEditor from "./OrderDraftEditor";
 
 type Opportunity = { id: string; title: string };
 
@@ -12,8 +13,9 @@ function whatsappNumber(phone: string | null) {
   return /^55[1-9]\d{9,10}$/.test(digits) ? digits : null;
 }
 
-export default function CustomerActions({ id, phone, opportunities }: {
+export default function CustomerActions({ id, contact, phone, opportunities }: {
   id: string;
+  contact: any;
   phone: string | null;
   opportunities: Opportunity[];
 }) {
@@ -21,6 +23,7 @@ export default function CustomerActions({ id, phone, opportunities }: {
   const [stageId, setStageId] = useState("");
   const [opportunityId, setOpportunityId] = useState("");
   const [notice, setNotice] = useState("");
+  const [orderEditor, setOrderEditor] = useState<{ id?: string } | null>(null);
   const [dueAt, setDueAt] = useState("");
   const [notes, setNotes] = useState("");
   const [visitAt, setVisitAt] = useState("");
@@ -28,6 +31,7 @@ export default function CustomerActions({ id, phone, opportunities }: {
   const [visitNotes, setVisitNotes] = useState("");
   const utils = trpc.useUtils();
   const pipeline = trpc.commercial.pipeline.useQuery();
+  const orderDrafts = trpc.commercial.contactOrderDrafts.useQuery({ contactId: id }, { staleTime: 30_000 });
   const rows: { stage_id: string; stage_name: string; position: number }[] = pipeline.data ?? [];
   const stages = [...new Map(rows.map(row => [row.stage_id, row])).values()]
     .sort((a, b) => a.position - b.position);
@@ -40,6 +44,7 @@ export default function CustomerActions({ id, phone, opportunities }: {
     await Promise.all([
       utils.crm.customerProfile.invalidate({ id }),
       utils.commercial.pipeline.invalidate(),
+      utils.commercial.contactOrderDrafts.invalidate({ contactId: id }),
     ]);
   }
 
@@ -86,6 +91,14 @@ export default function CustomerActions({ id, phone, opportunities }: {
 
   return <section className="settings-form">
     <h4>Ações comerciais</h4>
+    <section className="customer-order-drafts">
+      <header><div><h4>Pedidos do CRM</h4><p>Rascunhos vinculados a este cliente e, quando informado, à negociação.</p></div><button type="button" className="service-primary" onClick={() => setOrderEditor({})}>Novo pedido</button></header>
+      {orderDrafts.isLoading && <p>Carregando pedidos…</p>}
+      {orderDrafts.error && <p role="alert">{orderDrafts.error.message}</p>}
+      {orderDrafts.data?.map(order => <article key={order.id}><div><strong>{order.crmReference}</strong><span>{order.opportunityTitle || "Sem negociação"} · {Number(order.total).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</span><small>{order.recordType === "existing" ? (order.externalOrderNumber ? `Número registrado ${order.externalOrderNumber} · origem ERP não confirmada` : "Registro legado · origem ERP não confirmada") : order.externalOrderNumber ? `Pedido ERP ${order.externalOrderNumber}` : "Rascunho local · sem aceite ERP"} · {new Date(order.updatedAt).toLocaleString("pt-BR")}</small></div>{order.recordType !== "existing" && order.status === "draft" && <button type="button" className="service-secondary" onClick={() => setOrderEditor({ id: order.id })}>Continuar rascunho</button>}</article>)}
+      {!orderDrafts.isLoading && !orderDrafts.error && orderDrafts.data?.length === 0 && <p>Nenhum rascunho de pedido neste cadastro.</p>}
+      {orderEditor && <OrderDraftEditor initialContact={{ id, displayName: contact.display_name, legalName: contact.legal_name, externalCode: contact.external_code, cnpj: contact.cnpj, city: contact.city, state: contact.state, phone: contact.phone, email: contact.email }} opportunities={opportunities} draftId={orderEditor.id} onClose={() => setOrderEditor(null)} onSaved={() => { void orderDrafts.refetch(); }} />}
+    </section>
     <form onSubmit={event => {
       event.preventDefault();
       if (!stage || title.trim().length < 2 || create.isPending) return;

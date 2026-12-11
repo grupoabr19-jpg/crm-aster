@@ -7,6 +7,7 @@ import {
   Contact,
   FileBarChart,
   Inbox,
+  LayoutDashboard,
   LogOut,
   MessageCircle,
   Bot,
@@ -15,6 +16,7 @@ import {
   PanelLeftOpen,
   Settings,
   Sparkles,
+  Workflow,
 } from "lucide-react";
 import "../chat.css";
 import "../service-layout.css";
@@ -32,19 +34,44 @@ import WorkbookSettings from "../components/WorkbookSettings";
 import ServiceSettings from "../components/ServiceSettings";
 import ConversationsWorkspace from "../components/ConversationsWorkspace";
 import BotsStudio from "../components/BotsStudio";
+import ManagementDashboard, { type DashboardTab } from "../components/ManagementDashboard";
+import LifecycleAutomations from "../components/LifecycleAutomations";
 
 type Status = "open" | "waiting" | "closed";
 type Tab =
+  | "dashboard"
   | "conversas"
+  | "contatosConversas"
   | "funil"
   | "contatos"
   | "radar"
   | "operacoes"
   | "agentes"
   | "bots"
+  | "automations"
   | "configuracoes";
 
 const SERVICE_SIDEBAR_STORAGE_KEY = "crm-service-sidebar-collapsed";
+const SERVICE_NAVIGATION_STORAGE_KEY = "crm-service-navigation:v1";
+const serviceTabs = new Set<Tab>([
+  "dashboard", "conversas", "contatosConversas", "funil", "contatos", "radar",
+  "operacoes", "agentes", "bots", "automations", "configuracoes",
+]);
+const dashboardTabs = new Set<DashboardTab>(["attendance", "sales", "ranking", "nps"]);
+const radarViews = new Set(["overview", "prospects", "routes", "visits"]);
+
+function readSavedNavigation(): { tab: Tab; dashboardTab: DashboardTab; radarView: string } {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SERVICE_NAVIGATION_STORAGE_KEY) || "null");
+    return {
+      tab: serviceTabs.has(saved?.tab) ? saved.tab : "dashboard",
+      dashboardTab: dashboardTabs.has(saved?.dashboardTab) ? saved.dashboardTab : "attendance",
+      radarView: radarViews.has(saved?.radarView) ? saved.radarView : "overview",
+    };
+  } catch {
+    return { tab: "dashboard", dashboardTab: "attendance", radarView: "overview" };
+  }
+}
 
 function LoginScreen({ sessionError }: { sessionError?: string }) {
   const utils = trpc.useUtils();
@@ -119,26 +146,44 @@ function LoginScreen({ sessionError }: { sessionError?: string }) {
 
 export default function Service() {
   const { user, loading, error: authError, logout } = useAuth();
-  const [tab, setTab] = useState<Tab>("conversas");
+  const [savedNavigation] = useState(readSavedNavigation);
+  const [tab, setTab] = useState<Tab>(savedNavigation.tab);
+  const [dashboardTab, setDashboardTab] = useState<DashboardTab>(savedNavigation.dashboardTab);
+  const [dashboardExpanded, setDashboardExpanded] = useState(savedNavigation.tab === "dashboard");
+  const [conversationPhone, setConversationPhone] = useState<string | undefined>();
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => localStorage.getItem(SERVICE_SIDEBAR_STORAGE_KEY) === "true",
   );
   const title = {
+    dashboard: "Dashboard gerencial",
     conversas: "Conversas",
+    contatosConversas: "Contatos",
     funil: "Funil comercial",
     contatos: "Clientes",
     radar: "Radar Comercial",
     operacoes: "Operação",
     agentes: "Agentes de IA",
     bots: "Bots",
+    automations: "Automações",
     configuracoes: "Configurações",
   }[tab];
   const isAdmin = user?.role === "admin";
   const radarFrame = useRef<HTMLIFrameElement>(null);
   const [radarReady, setRadarReady] = useState(false);
-  const [radarExpanded, setRadarExpanded] = useState(false);
-  const [radarView, setRadarView] = useState("overview");
+  const [radarExpanded, setRadarExpanded] = useState(savedNavigation.tab === "radar");
+  const [conversationsExpanded, setConversationsExpanded] = useState(false);
+  useEffect(() => {
+    setConversationsExpanded(tab === "conversas" || tab === "contatosConversas");
+    setDashboardExpanded(tab === "dashboard");
+    setRadarExpanded(tab === "radar");
+  }, [tab]);
+  const [radarView, setRadarView] = useState(savedNavigation.radarView);
+  useEffect(() => {
+    try {
+      localStorage.setItem(SERVICE_NAVIGATION_STORAGE_KEY, JSON.stringify({ tab, dashboardTab, radarView }));
+    } catch { /* navigation still works if storage is unavailable */ }
+  }, [tab, dashboardTab, radarView]);
   useEffect(() => {
     const syncView = (event: MessageEvent) => {
       if (
@@ -171,11 +216,12 @@ export default function Service() {
   const go = (value: Tab) => {
     if (value === tab) {
       if (value === "radar") setRadarExpanded(expanded => !expanded);
+      if (value === "dashboard") setDashboardExpanded(expanded => !expanded);
       return;
     }
     setRadarExpanded(value === "radar");
+    setDashboardExpanded(value === "dashboard");
     setRadarReady(false);
-    setRadarView("overview");
     setTab(value);
   };
   if (loading) {
@@ -198,6 +244,7 @@ export default function Service() {
       />
     );
   }
+  const heartbeat = <PresenceHeartbeat />;
   const radarItems = [
     {
       view: "overview",
@@ -222,8 +269,20 @@ export default function Service() {
       selector: '[data-feature-action="open-segments"]',
     },
   ];
+  const handleRadarLoad = () => {
+    setRadarReady(true);
+    if (radarView === "overview") return;
+    const item = radarItems.find(candidate => candidate.view === radarView);
+    if (!item) return;
+    window.requestAnimationFrame(() => {
+      radarFrame.current?.contentDocument
+        ?.querySelector<HTMLButtonElement>(item.selector)
+        ?.click();
+    });
+  };
   return (
     <div className={`service-shell${sidebarCollapsed ? " service-shell-collapsed" : ""}`}>
+      {heartbeat}
       <aside className="service-sidebar">
         <div className="service-brand">
           <img src="/branding/logo-laranja.png" alt="Grupo ABR" />
@@ -245,14 +304,39 @@ export default function Service() {
         </div>
         <nav id="service-primary-navigation" aria-label="Navegação principal">
           <button
+            className={tab === "dashboard" ? "active" : ""}
+            aria-label="Dashboard gerencial"
+            title="Dashboard gerencial"
+            onClick={() => go("dashboard")}
+            aria-expanded={dashboardExpanded}
+            aria-controls="crm-dashboard-nav"
+          >
+            <LayoutDashboard size={17} />
+            <span className="service-nav-label">Dashboard</span>
+          </button>
+          <div id="crm-dashboard-nav" className="crm-radar-nav" hidden={!dashboardExpanded} aria-label="Seções do dashboard">
+            {([
+              ["attendance", "Atendimento"],
+              ["sales", "Vendas"],
+              ["ranking", "Ranking comercial"],
+              ["nps", "Outros dados"],
+            ] as const).map(([key, label]) => <button key={key} type="button" aria-current={tab === "dashboard" && dashboardTab === key ? "page" : undefined} onClick={() => { setDashboardTab(key); if (tab !== "dashboard") go("dashboard"); }}>{label}</button>)}
+          </div>
+          <button
             className={tab === "conversas" ? "active" : ""}
             aria-label="Conversas"
             title="Conversas"
             onClick={() => go("conversas")}
+            aria-expanded={conversationsExpanded}
+            aria-controls="crm-conversations-nav"
           >
             <Inbox size={17} />
             <span className="service-nav-label">Conversas</span>
           </button>
+          <div id="crm-conversations-nav" className="crm-radar-nav" hidden={!conversationsExpanded} aria-label="Opções de Conversas">
+            <button type="button" aria-current={tab === "conversas" ? "page" : undefined} onClick={() => go("conversas")}>Minha fila</button>
+            <button type="button" aria-current={tab === "contatosConversas" ? "page" : undefined} onClick={() => go("contatosConversas")}>Contatos</button>
+          </div>
           <button
             className={tab === "funil" ? "active" : ""}
             aria-label="Funil comercial"
@@ -308,6 +392,15 @@ export default function Service() {
             <span className="service-nav-label">Bots</span>
           </button>
           <button
+            className={tab === "automations" ? "active" : ""}
+            aria-label="Automações"
+            title="Automações"
+            onClick={() => go("automations")}
+          >
+            <Workflow size={17} />
+            <span className="service-nav-label">Automações</span>
+          </button>
+          <button
             className={tab === "agentes" ? "active" : ""}
             aria-label="Agentes de IA"
             title="Agentes de IA"
@@ -349,7 +442,7 @@ export default function Service() {
           <CircleHelp size={15} /> <span>Central de operação</span>
         </div>
       </aside>
-      <main className="service-main">
+      <main className={`service-main ${tab === "dashboard" ? "service-main-dashboard" : ""}`}>
         <header className="service-topbar">
           <div>
             <span className="service-kicker">GRUPO ABR / ATENDIMENTO</span>
@@ -359,6 +452,7 @@ export default function Service() {
             <span className="service-status">
               <i /> Serviço ativo
             </span>
+            <PresenceControl />
             <div className="service-profile">
               <span className="service-profile-avatar" aria-hidden="true">
                 {(user.name?.trim() || user.email || "U")
@@ -398,22 +492,41 @@ export default function Service() {
           </div>
         </header>
 
-        {tab === "conversas" && <ConversationsWorkspace />}
-        {tab === "funil" && <Pipeline />}
-        {tab === "contatos" && <ContactList />}
+        {tab === "dashboard" && <ManagementDashboard key="dashboard" tab={dashboardTab} onOpenConversation={phone => { setConversationPhone(phone); setTab("conversas"); }} />}
+        {(tab === "conversas" || tab === "contatosConversas") && <ConversationsWorkspace initialScope={tab === "contatosConversas" ? "contacts" : "mine"} initialPhone={conversationPhone} onOpenContact={phone => { setConversationPhone(phone); setTab("conversas"); }} />}
+        {tab === "funil" && <Pipeline key="funil" />}
+        {tab === "contatos" && <ContactList key="clientes" />}
         {tab === "radar" && (
           <RadarComercial
+            key="radar"
             frameRef={radarFrame}
-            onLoad={() => setRadarReady(true)}
+            onLoad={handleRadarLoad}
           />
         )}
-        {tab === "operacoes" && <Operations />}
-        {tab === "agentes" && <AIAgents />}
-        {tab === "bots" && <BotsStudio />}
-        {tab === "configuracoes" && <ServiceSettings />}
+        {tab === "operacoes" && <Operations key="operacoes" />}
+        {tab === "agentes" && <AIAgents key="agentes" />}
+        {tab === "bots" && <BotsStudio key="bots" />}
+        {tab === "automations" && <LifecycleAutomations key="automations" />}
+        {tab === "configuracoes" && <ServiceSettings key="configuracoes" />}
       </main>
     </div>
   );
+}
+
+function PresenceControl() {
+  const presence = trpc.auth.availability.useQuery(undefined, { staleTime: 30_000 });
+  const update = trpc.auth.setAvailability.useMutation({ onSuccess: () => void presence.refetch(), onError: error => window.alert(`Nao foi possivel atualizar disponibilidade: ${error.message}`) });
+  return <label className="service-availability"><span>Atendimento</span><select aria-label="Disponibilidade para receber atendimentos" value={presence.data?.status || "available"} disabled={presence.isLoading || update.isPending} onChange={event => update.mutate({ status: event.target.value as "available" | "unavailable" })}><option value="available">Disponivel</option><option value="unavailable">Indisponivel</option></select></label>;
+}
+
+function PresenceHeartbeat() {
+  const heartbeat = trpc.auth.heartbeat.useMutation();
+  useEffect(() => {
+    heartbeat.mutate();
+    const timer = window.setInterval(() => heartbeat.mutate(), 45_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return null;
 }
 
 function Conversations() {
@@ -427,8 +540,8 @@ function Conversations() {
   const list: any[] = query.data ?? [];
   const active = list.find((x: any) => x.id === selected) ?? list[0];
   const messages = trpc.conversations.messages.useQuery(
-    { externalKey: active?.externalKey ?? "" },
-    { enabled: Boolean(active?.externalKey), refetchInterval: 4000 }
+    { conversationId: active?.id ?? "00000000-0000-0000-0000-000000000000" },
+    { enabled: Boolean(active?.id), refetchInterval: 4000 }
   );
   const send = trpc.evolution.sendText.useMutation({
     onSuccess: () => {
@@ -458,7 +571,7 @@ function Conversations() {
   });
   const sendMessage = () => {
     if (active && text.trim()) {
-      send.mutate({ number: active.phone, text: text.trim() });
+      send.mutate({ conversationId: active.id, text: text.trim() });
       setText("");
     }
   };
@@ -743,8 +856,8 @@ function ConversationsV2() {
   );
   const active = source.find((item: any) => item.id === selected) ?? list[0];
   const messages = trpc.conversations.messages.useQuery(
-    { externalKey: active?.externalKey ?? "" },
-    { enabled: Boolean(active?.externalKey), refetchInterval: 4000 }
+    { conversationId: active?.id ?? "00000000-0000-0000-0000-000000000000" },
+    { enabled: Boolean(active?.id), refetchInterval: 4000 }
   );
   const refresh = () => {
     void query.refetch();
@@ -773,10 +886,7 @@ function ConversationsV2() {
   const sendMessage = () => {
     if (active && text.trim() && !send.isPending) {
       send.mutate({
-        number:
-          active.conversationType === "group"
-            ? active.externalKey
-            : active.phone,
+        conversationId: active.id,
         text: text.trim(),
       });
       setText("");

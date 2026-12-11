@@ -3,7 +3,12 @@ import { listCustomerMessages } from "./conversations";
 
 type TimelineEvent = { key: string; kind: string; label: string; detail?: string | null; date: Date | string | null };
 
-export async function customerProfile(id: string, email?: string | null) {
+export async function customerProfile(
+  id: string,
+  email?: string | null,
+  userId?: number,
+  canManage = false
+) {
   const pool = await getPool();
   if (!pool) throw new Error("Database is not available");
   const org = await getDefaultOrganization();
@@ -98,7 +103,7 @@ export async function customerProfile(id: string, email?: string | null) {
     key: `visit-${visit.id}`, kind: "visit", label: visit.result,
     detail: [visit.sale_outcome === "lost" ? visit.loss_reason : visit.next_action, visit.route_name, visit.seller_name].filter(Boolean).join(" · "), date: visit.visited_at,
   });
-  const messages = await listCustomerMessages(id, email);
+  const messages = await listCustomerMessages(id, email, userId, canManage);
   for (const item of messages) events.push({
     key: `whatsapp-${item.id}`, kind: "whatsapp", label: item.direction === "outbound" ? "WhatsApp enviado" : "WhatsApp recebido",
     detail: item.reactionEmoji || item.body || "Mensagem de mídia", date: item.createdAt,

@@ -92,6 +92,11 @@
   padding-left: 0;
 }
 
+.service-shell-collapsed .service-sidebar nav .service-subnav-item {
+  margin-left: 0;
+  border-left: 0 !important;
+}
+
 .service-shell-collapsed .service-divider {
   margin-right: 3px;
   margin-left: 3px;

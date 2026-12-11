@@ -1,7 +1,10 @@
 import { getDefaultOrganization, getPool } from "./db";
+import { dispatchNpsForOpportunity } from "./lifecycleAutomations";
+import { executeConversationBotTrigger } from "./aiStudio";
+import { log } from "./_core/logger";
 
 export function opportunityStatusForStage(stageName: string) {
-  return ["ganho", "perda", "perdido"].includes(stageName.trim().toLocaleLowerCase("pt-BR")) ? "closed" as const : "open" as const;
+  return ["ganho", "perda", "perdido", "encerrado"].includes(stageName.trim().toLocaleLowerCase("pt-BR")) ? "closed" as const : "open" as const;
 }
 
 export async function listPipeline() {
@@ -83,14 +86,45 @@ export async function createOpportunityFromConversation(input: { conversationId:
   }
 }
 
-export async function moveOpportunity(id: string, stageId: string) {
+export async function moveOpportunity(
+  id: string,
+  stageId: string,
+  actor: { id: number; name?: string | null; email?: string | null; role: string },
+) {
   const pool = await getPool();
   if (!pool) throw new Error("Database is not available");
   const client = await pool.connect();
+  let opportunity: any;
+  let npsEventId: string | null = null;
+  let stageEvent: { conversationId: string; fromStageId: string; stageId: string; stageName: string; opportunityId: string } | null = null;
   try {
     await client.query("BEGIN");
-    const stage = await client.query("SELECT name FROM crm_pipeline_stages WHERE id=$1", [stageId]);
+    const stage = await client.query(
+      `SELECT s.name,p.kind AS pipeline_kind
+       FROM crm_pipeline_stages s JOIN crm_pipelines p ON p.id=s.pipeline_id
+       WHERE s.id=$1`,
+      [stageId],
+    );
     if (!stage.rows[0]) throw new Error("Etapa não encontrada.");
+    const current = await client.query(
+      `SELECT o.id,o.stage_id,o.owner_name,o.conversation_id,c.evolution_owner_user_id
+       FROM crm_opportunities o LEFT JOIN crm_conversations c ON c.id=o.conversation_id
+       WHERE o.id=$1 FOR UPDATE OF o`,
+      [id],
+    );
+    if (!current.rows[0]) throw new Error("Card não encontrado.");
+    if (
+      stage.rows[0].pipeline_kind === "after_sales" &&
+      stage.rows[0].name.trim().toLocaleLowerCase("pt-BR") === "encerrado" &&
+      actor.role !== "admin" &&
+      actor.role !== "supervisor"
+    ) {
+      const ownerName = String(current.rows[0].owner_name ?? "").trim().toLocaleLowerCase("pt-BR");
+      const actorNames = [actor.name, actor.email].filter(Boolean).map(value => String(value).trim().toLocaleLowerCase("pt-BR"));
+      if (current.rows[0].evolution_owner_user_id !== actor.id && !actorNames.includes(ownerName)) {
+        throw new Error("Somente o vendedor responsável ou um gestor pode encerrar este atendimento.");
+      }
+    }
     const nextStatus = opportunityStatusForStage(stage.rows[0].name);
     const result = await client.query(
       `UPDATE crm_opportunities SET stage_id=$2,updated_at=NOW(),
@@ -100,7 +134,7 @@ export async function moveOpportunity(id: string, stageId: string) {
       [id, stageId, nextStatus],
     );
     if (!result.rows[0]) throw new Error("Card ou etapa indisponível neste funil.");
-    if (stage.rows[0]?.name === "Ganho") {
+    if (stage.rows[0].name.trim().toLocaleLowerCase("pt-BR") === "ganho") {
       await client.query(
         `INSERT INTO crm_orders(opportunity_id,status,total)
          SELECT $1,'pending',COALESCE(expected_value,0) FROM crm_opportunities WHERE id=$1
@@ -108,14 +142,37 @@ export async function moveOpportunity(id: string, stageId: string) {
         [id],
       );
     }
+    opportunity = result.rows[0];
+    if (current.rows[0].stage_id !== stageId && current.rows[0].conversation_id)
+      stageEvent = { conversationId: current.rows[0].conversation_id, fromStageId: current.rows[0].stage_id, stageId, stageName: stage.rows[0].name, opportunityId: id };
+    if (
+      stage.rows[0].pipeline_kind === "after_sales" &&
+      stage.rows[0].name.trim().toLocaleLowerCase("pt-BR") === "encerrado" &&
+      current.rows[0].stage_id !== stageId
+    ) {
+      npsEventId = `${id}:${current.rows[0].stage_id}:${stageId}:${String(opportunity.updated_at)}`;
+    }
     await client.query("COMMIT");
-    return result.rows[0];
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
   } finally {
     client.release();
   }
+  if (stageEvent) {
+    try { await executeConversationBotTrigger(stageEvent.conversationId, "opportunity_stage_changed", `${id}:${stageEvent.fromStageId}:${stageId}:${String(opportunity.updated_at)}`, stageEvent); }
+    catch (error) { log("error", "bot.trigger.opportunity_stage_changed_failed", { opportunityId: id, error }); }
+  }
+  if (npsEventId) {
+    try {
+      opportunity.lifecycleAutomation = await dispatchNpsForOpportunity(id, npsEventId);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "Falha inesperada ao preparar a pesquisa NPS.";
+      opportunity.lifecycleAutomation = { dispatched: false, reason };
+      log("error", "lifecycle_automation.nps_dispatch_failed", { opportunityId: id, error });
+    }
+  }
+  return opportunity;
 }
 
 export async function updateOpportunity(input: {

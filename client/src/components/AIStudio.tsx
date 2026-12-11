@@ -58,6 +58,7 @@ const emptyAgent = {
 };
 
 export default function AIStudio() {
+  const isAdmin = trpc.auth.me.useQuery().data?.role === "admin";
   const studio = trpc.ai.studio.useQuery();
   const providers = trpc.ai.providerStatus.useQuery();
   const [selected, setSelected] = useState<any | null>(null),
@@ -79,19 +80,12 @@ export default function AIStudio() {
     );
   return (
     <div className="ai-studio-home">
-      <div className="ai-studio-heading">
-        <div>
-          <h3>Agentes de IA</h3>
-          <p>
-            Crie agentes com identidade, comportamento, conhecimento,
-            habilidades e critérios de ativação.
-          </p>
-        </div>
+      {isAdmin && <div className="ai-studio-actions">
         <button className="service-primary" onClick={() => setCreating(true)}>
           <Plus size={17} />
           Novo agente de IA
         </button>
-      </div>
+      </div>}
       <div className="ai-provider-status">
         <span>
           Triagem: <strong>{providers.data?.triage.provider || "—"} · {providers.data?.triage.model || "verificando"}</strong>
@@ -125,7 +119,7 @@ export default function AIStudio() {
                   ? "Pausado"
                   : "Rascunho"}
             </span>
-            <button
+            {isAdmin && <button
               onClick={() =>
                 setSelected({
                   ...agent,
@@ -136,8 +130,8 @@ export default function AIStudio() {
               }
             >
               Configurar
-            </button>
-            <button
+            </button>}
+            {isAdmin && <button
               className="danger"
               onClick={() =>
                 window.confirm("Excluir este agente?") &&
@@ -145,7 +139,7 @@ export default function AIStudio() {
               }
             >
               <Trash2 size={16} />
-            </button>
+            </button>}
           </article>
         ))}
       </div>
@@ -183,8 +177,16 @@ function AgentWizard({
   });
   const field = (key: string, value: any) =>
     setAgent({ ...agent, [key]: value });
-  const publish = () =>
-    save.mutate({ ...agent, status: "published", enabled: true });
+  const saveAgent = (status: "draft" | "published", enabled: boolean) => {
+    const temperature = Number(agent.temperature ?? 0.1);
+    save.mutate({
+      ...agent,
+      temperature: Number.isFinite(temperature) ? temperature : 0.1,
+      status,
+      enabled,
+    });
+  };
+  const publish = () => saveAgent("published", true);
   return (
     <div className="agent-wizard">
       <header>
@@ -251,13 +253,18 @@ function AgentWizard({
         >
           Voltar
         </button>
+        {save.error && (
+          <p className="agent-wizard-error" role="alert">
+            Não foi possível salvar o agente: {save.error.message}
+          </p>
+        )}
         <div>
           <button
             className="service-secondary"
-            disabled={save.isPending || !agent.name.trim()}
-            onClick={() => save.mutate({ ...agent, status: "draft" })}
+            disabled={save.isPending || agent.name.trim().length < 2}
+            onClick={() => saveAgent("draft", agent.enabled !== false)}
           >
-            Salvar rascunho
+            {save.isPending ? "Salvando..." : "Salvar rascunho"}
           </button>
           {step < 5 ? (
             <button
@@ -270,11 +277,11 @@ function AgentWizard({
           ) : (
             <button
               className="service-primary"
-              disabled={save.isPending || !agent.name.trim()}
+              disabled={save.isPending || agent.name.trim().length < 2}
               onClick={publish}
             >
               <Play size={17} />
-              Publicar agente
+              {save.isPending ? "Publicando..." : "Publicar agente"}
             </button>
           )}
         </div>
@@ -300,6 +307,7 @@ function ProfileStep({
           <input
             value={agent.name}
             onChange={e => field("name", e.target.value)}
+            maxLength={120}
             placeholder="Ex.: Assistente Comercial ABR"
           />
         </Field>
@@ -328,6 +336,7 @@ function ProfileStep({
           <input
             value={agent.model}
             onChange={e => field("model", e.target.value)}
+            maxLength={120}
           />
         </Field>
         <Field label="Objetivo">
@@ -910,6 +919,10 @@ function normalize(agent: any) {
   return {
     ...emptyAgent,
     ...agent,
+    description: typeof agent.description === "string" ? agent.description : "",
+    temperature: Number.isFinite(Number(agent.temperature))
+      ? Number(agent.temperature)
+      : 0.1,
     identity: { ...emptyAgent.identity, ...(agent.identity || {}) },
     behavior: { ...emptyAgent.behavior, ...(agent.behavior || {}) },
     activation: { ...emptyAgent.activation, ...(agent.activation || {}) },

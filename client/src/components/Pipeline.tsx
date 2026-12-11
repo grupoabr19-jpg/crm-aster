@@ -1,7 +1,8 @@
 import { trpc } from "@/lib/trpc";
 import React from "react";
-import { Pencil } from "lucide-react";
+import { Pencil, ShoppingCart } from "lucide-react";
 import "../pipeline.css";
+import OrderDraftEditor from "./OrderDraftEditor";
 
 type Contact = {
   id: string;
@@ -9,6 +10,8 @@ type Contact = {
   legalName?: string | null;
   externalCode?: string | null;
   cnpj?: string | null;
+  phone?: string | null;
+  email?: string | null;
   city?: string | null;
   state?: string | null;
   status?: string | null;
@@ -16,8 +19,14 @@ type Contact = {
 
 export default function Pipeline() {
   const query = trpc.commercial.pipeline.useQuery(undefined, { refetchInterval: 8000 });
+  const orderSummaries = trpc.commercial.orderDraftSummaries.useQuery(undefined, { staleTime: 30_000 });
+  const summaries = new Map((orderSummaries.data ?? []).map(row => [row.opportunityId, row]));
   const rows = query.data ?? [];
-  const stages = Array.from(new Map(rows.map((row: any) => [row.stage_id, row])).values())
+  const pipelineOptions: any[] = Array.from(new Map(rows.map((row: any) => [row.pipeline_id, row])).values());
+  const [pipelineId, setPipelineId] = React.useState("");
+  const currentPipelineId = pipelineId || pipelineOptions[0]?.pipeline_id || "";
+  const visibleRows = rows.filter((row: any) => row.pipeline_id === currentPipelineId);
+  const stages = Array.from(new Map(visibleRows.map((row: any) => [row.stage_id, row])).values())
     .sort((a: any, b: any) => a.position - b.position);
   const [dragged, setDragged] = React.useState<string | null>(null);
   const [title, setTitle] = React.useState("");
@@ -72,7 +81,7 @@ export default function Pipeline() {
         <h2>Funil de oportunidades</h2>
         <p>Crie, arraste e mova cards entre as etapas. O histórico permanece vinculado ao cliente e à conversa.</p>
       </div>
-      <button className="service-secondary" onClick={() => void query.refetch()}>Atualizar</button>
+      <div className="pipeline-actions"><select value={currentPipelineId} onChange={event => setPipelineId(event.target.value)}>{pipelineOptions.map((pipeline: any) => <option key={pipeline.pipeline_id} value={pipeline.pipeline_id}>{pipeline.pipeline_name}</option>)}</select><button className="service-secondary" onClick={() => void query.refetch()}>Atualizar</button></div>
     </div>
     <div className="pipeline-create">
       <div className="pipeline-contact-picker">
@@ -117,8 +126,8 @@ export default function Pipeline() {
         onDragOver={event => event.preventDefault()}
         onDrop={() => drop(stage.stage_id)}
       >
-        <header><strong>{stage.stage_name}</strong><span>{rows.filter((row: any) => row.stage_id === stage.stage_id && row.id).length}</span></header>
-        {rows.filter((row: any) => row.stage_id === stage.stage_id && row.id).map((row: any) => {
+        <header><strong>{stage.stage_name}</strong><span>{visibleRows.filter((row: any) => row.stage_id === stage.stage_id && row.id).length}</span></header>
+        {visibleRows.filter((row: any) => row.stage_id === stage.stage_id && row.id).map((row: any) => {
           const expanded = expandedOpportunityId === row.id;
           const contactName = row.contact_name || row.title;
           const ownerName = row.owner_name || row.contact_seller;
@@ -133,7 +142,7 @@ export default function Pipeline() {
           draggable
           key={row.id}
           onDragStart={event => {
-            if ((event.target as HTMLElement).closest(".opportunity-card-edit")) {
+            if ((event.target as HTMLElement).closest(".opportunity-card-edit,.opportunity-card-nodrag")) {
               event.preventDefault();
               return;
             }
@@ -152,7 +161,7 @@ export default function Pipeline() {
                 <span className="opportunity-card-avatar">{String(contactName).trim().slice(0, 1).toLocaleUpperCase("pt-BR") || "?"}</span>
                 {ownerName && <span className="opportunity-card-avatar opportunity-card-avatar-owner">{String(ownerName).trim().slice(0, 1).toLocaleUpperCase("pt-BR") || "?"}</span>}
               </span>
-              <strong>{contactName}</strong>
+              <span className="opportunity-card-name"><strong>{contactName}</strong>{summaries.get(row.id) && <small><ShoppingCart size={11} /> {summaries.get(row.id)?.count} pedido(s) CRM · {summaries.get(row.id)?.latestStatus === "draft" ? "rascunho" : summaries.get(row.id)?.latestStatus}</small>}</span>
             </button>
             {expanded && <div className="opportunity-card-details">
               <strong>{row.title}</strong>
@@ -163,6 +172,7 @@ export default function Pipeline() {
               {row.source && <small>Origem · {row.source}</small>}
               {row.conversation_id && <small>Conversa · {row.conversation_name || "WhatsApp"}</small>}
               <span>{row.next_action || "Definir próxima ação"}</span>
+              <OpportunityOrders opportunity={{ id: row.id, title: row.title }} contact={row.contact_id ? { id: row.contact_id, displayName: row.contact_name || "Cliente", legalName: row.contact_legal_name, cnpj: row.contact_cnpj, phone: row.contact_phone } : null} />
             </div>}
             <button
               type="button"
@@ -185,6 +195,23 @@ export default function Pipeline() {
         void query.refetch();
       }}
     />}
+  </section>;
+}
+
+function OpportunityOrders({ opportunity, contact }: { opportunity: { id: string; title: string }; contact: Contact | null }) {
+  const [editor, setEditor] = React.useState<{ id?: string } | null>(null);
+  const query = trpc.commercial.opportunityOrderDrafts.useQuery({ opportunityId: opportunity.id }, { staleTime: 30_000 });
+  const utils = trpc.useUtils();
+  return <section className="opportunity-card-orders opportunity-card-nodrag">
+    <header><div><strong>Pedidos</strong><small>Rascunhos salvos no CRM</small></div><button type="button" className="service-secondary" onClick={() => setEditor({})}>Novo pedido</button></header>
+    {query.isLoading && <small>Carregando pedidos…</small>}
+    {query.error && <small role="alert">{query.error.message}</small>}
+    {query.data?.map(order => <article key={order.id}>
+      <div><strong>{order.crmReference}</strong><small>{Number(order.total).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} · {order.recordType === "existing" ? "Registro legado" : `${order.itemCount} item(ns)`} · atualizado {new Date(order.updatedAt).toLocaleDateString("pt-BR")}</small><small>{order.recordType === "existing" ? (order.externalOrderNumber ? `Número registrado ${order.externalOrderNumber} · origem ERP não confirmada` : "Registro local legado · origem ERP não confirmada") : order.externalOrderNumber ? `Pedido ERP ${order.externalOrderNumber}` : "Sem aceite confirmado pelo ERP"}{order.integrationError ? ` · ${order.integrationError}` : ""}</small></div>
+      {order.status === "draft" && <button type="button" className="service-secondary" onClick={() => setEditor({ id: order.id })}>Continuar rascunho</button>}
+    </article>)}
+    {!query.isLoading && !query.error && query.data?.length === 0 && <small>Nenhum pedido criado para esta negociação.</small>}
+    {editor && <OrderDraftEditor initialContact={contact} initialOpportunity={opportunity} draftId={editor.id} onClose={() => setEditor(null)} onSaved={() => { void Promise.all([query.refetch(), utils.commercial.orderDraftSummaries.refetch()]); }} />}
   </section>;
 }
 

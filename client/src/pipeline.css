@@ -228,6 +228,13 @@
   -webkit-line-clamp: 2;
 }
 
+.opportunity-card-name { display: grid; min-width: 0; gap: 3px; }
+.opportunity-card-name > strong {
+  display: -webkit-box; overflow: hidden; color: #374151; font-size: 11px; font-weight: 650; line-height: 1.35;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
+.opportunity-card-name > small { display: flex; align-items: center; gap: 3px; color: #65728a; font-size: 9px; }
+
 .opportunity-card-avatars {
   display: flex;
   align-items: center;
@@ -368,6 +375,45 @@
   justify-content: flex-end;
   gap: 8px;
   margin-top: 4px;
+}
+
+.opportunity-editor.order-draft-editor { width: min(96vw, 1050px); max-height: 94vh; }
+.order-draft-editor > header { position: sticky; top: -22px; z-index: 2; padding: 0 0 10px; background: #fff; }
+.order-draft-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.order-draft-grid > label { display: grid; gap: 5px; color: #52617b; font-size: 11px; font-weight: 700; }
+.order-draft-editor input, .order-draft-editor select, .order-draft-editor textarea { box-sizing: border-box; width: 100%; min-width: 0; padding: 9px; border: 1px solid #dfe5ef; border-radius: 7px; background: #fff; color: #253575; font: inherit; }
+.order-draft-contact { display: grid; gap: 3px; padding: 10px; border-radius: 8px; background: #f2f5fc; color: #293650; }
+.order-draft-contact span, .order-draft-contact small { color: #6b7892; font-size: 11px; }
+.order-draft-contact-results { position: relative; grid-column: 1 / -1; top: auto; max-height: 190px; }
+.order-draft-status, .order-draft-integration { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; padding: 11px; border-radius: 8px; background: #f2f5fc; color: #34425d; font-size: 11px; }
+.order-draft-status span { color: #66748e; }
+.order-draft-items-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 4px; }
+.order-draft-items-heading h3 { margin: 0; color: #34425d; font-size: 15px; }
+.order-draft-items-heading p { margin: 4px 0 0; color: #7784a1; font-size: 11px; }
+.order-draft-items { display: grid; gap: 10px; }
+.order-draft-items fieldset { position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; padding: 14px; border: 1px solid #dfe5ef; border-radius: 9px; }
+.order-draft-items legend { padding: 0 5px; color: #52617b; font-size: 11px; font-weight: 700; }
+.order-draft-items label { display: grid; gap: 4px; color: #52617b; font-size: 10px; font-weight: 700; }
+.order-draft-remove { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 27px; height: 27px; border: 0; border-radius: 6px; color: #bd4343; background: #fff2f2; cursor: pointer; }
+.order-draft-line-total { align-self: end; padding: 8px; color: #34425d; font-size: 12px; }
+.order-draft-totals > div { display: grid; align-content: center; gap: 4px; padding: 8px; border-radius: 7px; background: #f2f5fc; color: #65728a; font-size: 11px; }
+.order-draft-totals > div strong { color: #293650; font-size: 15px; }
+.order-draft-notes { grid-column: 1 / -1; }
+.order-draft-notes textarea { min-height: 70px; resize: vertical; }
+.order-draft-integration { display: grid; grid-template-columns: 1fr auto; background: #fff7e6; color: #78540c; }
+.order-draft-integration span { grid-column: 1; color: #856a34; }
+.order-draft-integration button { grid-column: 2; grid-row: 1 / 3; padding: 8px 12px; border: 1px solid #dec98d; border-radius: 7px; background: #f2eddf; color: #8a7b56; }
+.order-draft-message { margin: 0; padding: 9px; border-radius: 7px; background: #eaf7ef; color: #25724a; font-size: 12px; }
+.opportunity-card-orders { display: grid; gap: 7px; margin-top: 6px; padding-top: 8px; border-top: 1px solid #e8e5ee; }
+.opportunity-card-orders > header, .opportunity-card-orders > article { display: flex; justify-content: space-between; align-items: center; gap: 7px; }
+.opportunity-card-orders > header > div, .opportunity-card-orders > article > div { display: grid; gap: 3px; min-width: 0; }
+.opportunity-card-orders > header strong, .opportunity-card-orders > article strong { color: #34425d; font-size: 10px; }
+.opportunity-card-orders small { color: #75829a; font-size: 9px; }
+.opportunity-card-orders .service-secondary { padding: 5px 7px; font-size: 9px; white-space: nowrap; }
+
+@media (max-width: 800px) {
+  .order-draft-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .order-draft-items fieldset { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 .opportunity-contact-results {

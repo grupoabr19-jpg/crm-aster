@@ -5,6 +5,7 @@ import { getDefaultOrganization, getPool } from "./db";
 import { radarIntelligence } from "./radarIntelligence";
 import { evolutionApi } from "./evolution";
 import { saveOutgoingMessage } from "./conversations";
+import { getEvolutionInstanceForOwner } from "./evolutionInstances";
 
 const id = z.string().uuid();
 const endpoint = z.object({
@@ -86,7 +87,7 @@ radarFrontend.get(["/customers", "/customers/map", "/route-candidates"], handle(
   const limit = Math.min(map ? 25000 : 100, Math.max(1, Number.parseInt(String(req.query.limit), 10) || 50));
   const region = id.safeParse(req.query.regionId);
   const channel = ["retail", "wholesale"].includes(String(req.query.channel)) ? String(req.query.channel) : "";
-  const portfolio = ["active", "inactive", "unknown"].includes(String(req.query.portfolioStatus)) ? String(req.query.portfolioStatus) : "";
+  const portfolio = ["active", "inactive", "unknown", "prospect"].includes(String(req.query.portfolioStatus)) ? String(req.query.portfolioStatus) : "";
   const city = String(req.query.city ?? "").trim().slice(0, 160);
   const seller = String(req.query.seller ?? "").trim().slice(0, 160);
   const cnae = String(req.query.cnae ?? "").replace(/\D/g, "").slice(0, 7);
@@ -99,6 +100,7 @@ radarFrontend.get(["/customers", "/customers/map", "/route-candidates"], handle(
       AND ($5::uuid IS NULL OR c.commercial_region_id = $5)
       AND ($7 = '' OR c.sales_channel = $7)
       AND ($8 = '' OR CASE
+        WHEN c.status='prospect' THEN 'prospect'
         WHEN c.status='inactive' OR c.inactive_since IS NOT NULL THEN 'inactive'
         WHEN c.status='active' THEN 'active'
         ELSE 'unknown' END = $8)
@@ -144,6 +146,7 @@ radarFrontend.get(["/prospects", "/prospects/nearby"], handle(async (req, res) =
   const org = await getDefaultOrganization();
   const pool = await getPool();
   const nearby = req.path.endsWith("/nearby");
+  const limit = nearby ? 1000 : Math.min(25000, Math.max(1, Number.parseInt(String(req.query.limit), 10) || 25000));
   const lat = Number(req.query.lat), lng = Number(req.query.lng);
   if (nearby && (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180)) {
     res.status(400).json({ error: "Coordenadas inválidas." }); return;
@@ -159,8 +162,8 @@ radarFrontend.get(["/prospects", "/prospects/nearby"], handle(async (req, res) =
              + sin(radians($2::float8)) * sin(radians(latitude::float8))))) END AS distance_km
        FROM contacts WHERE organization_id = $1 AND status = 'prospect'
      ) p WHERE NOT $4::boolean OR distance_km <= $5
-     ORDER BY distance_km NULLS LAST, company_name LIMIT 1000`,
-    [org.id, nearby ? lat : 0, nearby ? lng : 0, nearby, Math.min(500, Math.max(1, Number(req.query.radiusKm) || 30))],
+     ORDER BY distance_km NULLS LAST, company_name LIMIT $6`,
+    [org.id, nearby ? lat : 0, nearby ? lng : 0, nearby, Math.min(500, Math.max(1, Number(req.query.radiusKm) || 30)), limit],
   );
   res.json(rows.map((row: Record<string, unknown>) => ({ ...row, status: row.status_label })));
 }));
@@ -338,9 +341,18 @@ radarFrontend.post("/route-stops/:id/messages", handle(async (req, res) => {
      VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, [org.id, item.route_id, stopId.data, item.contact_id, input.data.kind, recipient, message, res.locals.user.email],
   )).rows[0];
   try {
-    const result: any = await evolutionApi.sendText(recipient, message);
+    const owner = await getEvolutionInstanceForOwner(res.locals.user.email);
+    if (!owner) throw new Error("Seu perfil não possui uma instância Evolution vinculada.");
+    const result: any = await evolutionApi.sendText(owner.instanceName, recipient, message);
     const externalId = result?.key?.id ?? result?.data?.key?.id ?? result?.message?.key?.id ?? null;
-    await saveOutgoingMessage(recipient, message, externalId ?? undefined);
+    await saveOutgoingMessage({
+      instanceName: owner.instanceName,
+      ownerUserId: owner.userId,
+      assignedTo: owner.email,
+      phone: recipient,
+      body: message,
+      providedExternalId: externalId ?? undefined,
+    });
     await pool.query("UPDATE radar_message_dispatches SET status='sent',external_id=$2,sent_at=now() WHERE id=$1", [dispatch.id, externalId]);
     res.status(201).json({ id: dispatch.id, status: "sent", externalId });
   } catch (error) {
@@ -364,8 +376,17 @@ radarFrontend.post("/routes/:id/share", handle(async (req, res) => {
   const message = lines.join("\n").trim();
   const dispatch = (await pool.query(`INSERT INTO radar_message_dispatches(organization_id,route_id,kind,recipient,message,sent_by) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, [org.id, routeId.data, input.data.kind, input.data.recipient, message, res.locals.user.email])).rows[0];
   try {
-    const result: any = await evolutionApi.sendText(input.data.recipient, message), externalId = result?.key?.id ?? result?.data?.key?.id ?? result?.message?.key?.id ?? null;
-    await saveOutgoingMessage(input.data.recipient, message, externalId ?? undefined);
+    const owner = await getEvolutionInstanceForOwner(res.locals.user.email);
+    if (!owner) throw new Error("Seu perfil não possui uma instância Evolution vinculada.");
+    const result: any = await evolutionApi.sendText(owner.instanceName, input.data.recipient, message), externalId = result?.key?.id ?? result?.data?.key?.id ?? result?.message?.key?.id ?? null;
+    await saveOutgoingMessage({
+      instanceName: owner.instanceName,
+      ownerUserId: owner.userId,
+      assignedTo: owner.email,
+      phone: input.data.recipient,
+      body: message,
+      providedExternalId: externalId ?? undefined,
+    });
     await pool.query("UPDATE radar_message_dispatches SET status='sent',external_id=$2,sent_at=now() WHERE id=$1", [dispatch.id, externalId]);
     res.status(201).json({ id: dispatch.id, status: "sent", externalId });
   } catch (error) {

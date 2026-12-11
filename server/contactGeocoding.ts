@@ -11,6 +11,201 @@ export type AddressGeocodingResult = {
   remaining: number;
 };
 
+type GeoapifyBatchItem = {
+  text: string;
+  contactIds: string[];
+  postalCode: string;
+  city: string;
+  state: string;
+  hasHouseNumber: boolean;
+};
+type GeoapifyBatchState = { jobId: string; items: GeoapifyBatchItem[]; submittedAt: string };
+type GeoapifyResult = {
+  query?: { text?: string; parsed?: { housenumber?: string } };
+  country_code?: string;
+  postcode?: string;
+  city?: string;
+  state_code?: string;
+  housenumber?: string;
+  result_type?: string;
+  rank?: { confidence?: number; match_type?: string };
+  lat?: number;
+  lon?: number;
+};
+
+const GEOAPIFY_BATCH_SETTING = "radar_geoapify_address_batch";
+const GEOAPIFY_DAILY_SETTING = "radar_geoapify_daily_usage";
+const geoapifyKey = () => process.env.GEOAPIFY_API_KEY?.trim() || "";
+const normalizeText = (value: unknown) => String(value ?? "").normalize("NFD")
+  .replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+async function readGeoapifyBatch(connection: Connection, organizationId: string): Promise<GeoapifyBatchState | null> {
+  const { rows } = await connection.query(
+    "SELECT setting_value FROM crm_settings WHERE organization_id=$1 AND setting_key=$2 LIMIT 1",
+    [organizationId, GEOAPIFY_BATCH_SETTING],
+  );
+  const value = rows[0]?.setting_value;
+  if (!value || typeof value !== "object" || typeof value.jobId !== "string" || !Array.isArray(value.items)) return null;
+  return value as GeoapifyBatchState;
+}
+
+async function saveGeoapifyBatch(connection: Connection, organizationId: string, state: GeoapifyBatchState | null) {
+  if (!state) {
+    await connection.query("DELETE FROM crm_settings WHERE organization_id=$1 AND setting_key=$2", [organizationId, GEOAPIFY_BATCH_SETTING]);
+    return;
+  }
+  await connection.query(
+    `INSERT INTO crm_settings(organization_id,setting_key,setting_value)
+     VALUES($1,$2,$3::jsonb)
+     ON CONFLICT(organization_id,setting_key) DO UPDATE SET setting_value=EXCLUDED.setting_value,updated_at=now()`,
+    [organizationId, GEOAPIFY_BATCH_SETTING, JSON.stringify(state)],
+  );
+}
+
+async function getGeoapifyDailyUsage(connection: Connection, organizationId: string) {
+  const { rows } = await connection.query("SELECT setting_value FROM crm_settings WHERE organization_id=$1 AND setting_key=$2 LIMIT 1", [organizationId, GEOAPIFY_DAILY_SETTING]);
+  const value = rows[0]?.setting_value;
+  const day = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+  return value?.day === day ? Number(value.count) || 0 : 0;
+}
+
+async function addGeoapifyDailyUsage(connection: Connection, organizationId: string, amount: number) {
+  const day = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+  await connection.query(
+    `INSERT INTO crm_settings(organization_id,setting_key,setting_value)
+     VALUES($1,$2,jsonb_build_object('day',$3::text,'count',$4::int))
+     ON CONFLICT(organization_id,setting_key) DO UPDATE SET setting_value=CASE
+       WHEN crm_settings.setting_value->>'day'=$3 THEN jsonb_set(crm_settings.setting_value,'{count}',to_jsonb(coalesce((crm_settings.setting_value->>'count')::int,0)+$4::int))
+       ELSE jsonb_build_object('day',$3::text,'count',$4::int) END,updated_at=now()`,
+    [organizationId, GEOAPIFY_DAILY_SETTING, day, amount],
+  );
+}
+
+async function submitGeoapifyBatch(connection: Connection, organizationId: string): Promise<{ jobId: string; submitted: number } | null> {
+  const key = geoapifyKey();
+  if (!key) return null;
+  const usedToday = await getGeoapifyDailyUsage(connection, organizationId);
+  const dailyBudget = Math.max(1, Math.min(2500, Number(process.env.GEOAPIFY_DAILY_BUDGET || 2000)));
+  if (usedToday >= dailyBudget) return null;
+  const { rows } = await connection.query(
+    `SELECT id,address,city,state,postal_code,raw_data->'geocoding'->>'accuracy' AS accuracy
+     FROM contacts
+     WHERE organization_id=$1 AND nullif(trim(address),'') IS NOT NULL
+       AND nullif(trim(city),'') IS NOT NULL AND state ~ '^[A-Za-z]{2}$'
+       AND length(regexp_replace(coalesce(postal_code,''),'[^0-9]','','g'))=8
+       AND coalesce(raw_data->'geocoding'->>'accuracy','municipality_center') NOT IN ('address','rooftop','street')
+       AND CASE WHEN jsonb_typeof(raw_data->'geocoding'->'geoapifyRetryAfterEpoch')='number' THEN (raw_data->'geocoding'->>'geoapifyRetryAfterEpoch')::numeric ELSE 0 END <= extract(epoch FROM now())
+     ORDER BY CASE WHEN address ~ '[0-9]' THEN 0 ELSE 1 END, updated_at, id
+     LIMIT 10000`, [organizationId],
+  );
+  const grouped = new Map<string, GeoapifyBatchItem>();
+  for (const row of rows as Array<{ id: string; address: string; city: string; state: string; postal_code: string; accuracy?: string }>) {
+    const postalCode = String(row.postal_code).replace(/\D/g, "");
+    const city = String(row.city).trim();
+    const state = String(row.state).trim().toUpperCase();
+    const address = String(row.address).trim();
+    const text = [address, city, state, postalCode, "Brasil"].filter(Boolean).join(", ");
+    const identity = normalizeText(text);
+    if (!identity) continue;
+    const existing = grouped.get(identity);
+    if (existing) existing.contactIds.push(row.id);
+    else grouped.set(identity, { text, contactIds: [row.id], postalCode, city, state, hasHouseNumber: /\d/.test(address) });
+  }
+  const items = [...grouped.values()].slice(0, Math.min(1000, dailyBudget - usedToday));
+  if (!items.length) return null;
+
+  const url = new URL("https://api.geoapify.com/v1/batch/geocode/search");
+  url.searchParams.set("apiKey", key);
+  url.searchParams.set("lang", "pt");
+  url.searchParams.set("countrycodes", "br");
+  const response = await fetch(url, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify(items.map(item => item.text)), signal: AbortSignal.timeout(60_000),
+  });
+  if (!response.ok) throw new Error(`Geoapify batch submit failed (${response.status})`);
+  const body = await response.json() as { id?: string; status?: string } | GeoapifyResult[];
+  await addGeoapifyDailyUsage(connection, organizationId, items.length);
+  if (Array.isArray(body)) {
+    await applyGeoapifyResults(connection, organizationId, items, body);
+    return { jobId: "completed", submitted: items.length };
+  }
+  if (!body.id) throw new Error("Geoapify did not return a batch job id");
+  await saveGeoapifyBatch(connection, organizationId, { jobId: body.id, items, submittedAt: new Date().toISOString() });
+  return { jobId: body.id, submitted: items.length };
+}
+
+async function applyGeoapifyResults(connection: Connection, organizationId: string, items: GeoapifyBatchItem[], results: GeoapifyResult[]) {
+  let updated = 0;
+  let rejected = 0;
+  const markRejected = (contactIds: string[]) => connection.query(
+    `UPDATE contacts SET raw_data=jsonb_set(coalesce(raw_data,'{}'::jsonb),'{geocoding}',
+       coalesce(raw_data->'geocoding','{}'::jsonb)||jsonb_build_object('geoapifyAttemptAt',now(),'geoapifyRetryAfterEpoch',extract(epoch FROM now())+2592000),true)
+     WHERE organization_id=$1 AND id=ANY($2::uuid[]) AND coalesce(raw_data->'geocoding'->>'accuracy','municipality_center') NOT IN ('address','rooftop')`,
+    [organizationId, contactIds],
+  );
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index];
+    const result = results[index];
+    const latitude = Number(result?.lat), longitude = Number(result?.lon);
+    const resultCity = normalizeText(result?.city);
+    const expectedCity = normalizeText(item.city);
+    const stateMatches = !result?.state_code || normalizeText(result.state_code) === normalizeText(item.state);
+    const postalMatches = !result?.postcode || String(result.postcode).replace(/\D/g, "") === item.postalCode;
+    const cityMatches = !resultCity || resultCity === expectedCity;
+    const validCoordinates = Number.isFinite(latitude) && Number.isFinite(longitude) && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180;
+    const countryMatches = result?.country_code === "br";
+    const acceptedType = ["building", "street", "amenity"].includes(String(result?.result_type));
+    if (!result || !validCoordinates || !countryMatches || !stateMatches || !postalMatches || !cityMatches || !acceptedType) {
+      rejected += 1;
+      await markRejected(item.contactIds);
+      continue;
+    }
+    const expectedNumber = item.text.match(/(?:^|\s)(\d{1,6})(?=\D|$)/)?.[1];
+    const matchedNumber = result.housenumber ?? result.query?.parsed?.housenumber;
+    const houseMatches = !item.hasHouseNumber || !expectedNumber || (!!matchedNumber && normalizeText(matchedNumber) === normalizeText(expectedNumber));
+    if (result.result_type === "building" && !houseMatches) { rejected += 1; await markRejected(item.contactIds); continue; }
+    const exactBuilding = result.result_type === "building" && houseMatches && result.rank?.match_type === "full_match" && Number(result.rank?.confidence ?? 0) >= 0.8;
+    const accuracy = exactBuilding ? "rooftop" : result.result_type === "street" ? "street" : "address";
+    const metadata = JSON.stringify({ accuracy, provider: "Geoapify", matchedAddress: result.query?.text ?? item.text, geocodedAt: new Date().toISOString(), attemptAt: new Date().toISOString() });
+    const { rowCount } = await connection.query(
+      `UPDATE contacts SET latitude=$3,longitude=$4,
+         raw_data=jsonb_set(coalesce(raw_data,'{}'::jsonb),'{geocoding}',
+           coalesce(raw_data->'geocoding','{}'::jsonb)||$5::jsonb,true),updated_at=now()
+       WHERE organization_id=$1 AND id=ANY($2::uuid[])
+         AND coalesce(raw_data->'geocoding'->>'accuracy','municipality_center') NOT IN ('address','rooftop')`,
+      [organizationId, item.contactIds, latitude, longitude, metadata],
+    );
+    updated += rowCount ?? 0;
+  }
+  return { updated, rejected };
+}
+
+/** Advance one persisted Geoapify batch, or submit the next <=1,000 unique addresses. */
+export async function geocodeContactAddressesWithGeoapify(connection: Connection, organizationId: string) {
+  if (!geoapifyKey()) return { configured: false, state: "disabled", submitted: 0, updated: 0, rejected: 0 };
+  const active = await readGeoapifyBatch(connection, organizationId);
+  if (active) {
+    const url = new URL("https://api.geoapify.com/v1/batch/geocode/search");
+    url.searchParams.set("id", active.jobId); url.searchParams.set("apiKey", geoapifyKey()); url.searchParams.set("format", "json");
+    const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+    if (response.status === 202) return { configured: true, state: "processing", jobId: active.jobId, submitted: active.items.length, updated: 0, rejected: 0 };
+    if (!response.ok) throw new Error(`Geoapify batch poll failed (${response.status})`);
+    const results = await response.json() as GeoapifyResult[];
+    const applied = await applyGeoapifyResults(connection, organizationId, active.items, results);
+    await saveGeoapifyBatch(connection, organizationId, null);
+    return { configured: true, state: "completed", jobId: active.jobId, submitted: active.items.length, ...applied };
+  }
+  const submission = await submitGeoapifyBatch(connection, organizationId);
+  return { configured: true, state: submission ? "submitted" : "idle", ...(submission ?? {}), updated: 0, rejected: 0 };
+}
+
+export async function geocodeDefaultOrganizationAddressesWithGeoapify() {
+  const pool = await getPool();
+  if (!pool) throw new Error("Database is not available");
+  const organization = await getDefaultOrganization();
+  return geocodeContactAddressesWithGeoapify(pool, organization.id);
+}
+
 const stateByCode: Record<number, string> = {
   11: "RO", 12: "AC", 13: "AM", 14: "RR", 15: "PA", 16: "AP", 17: "TO",
   21: "MA", 22: "PI", 23: "CE", 24: "RN", 25: "PB", 26: "PE", 27: "AL",

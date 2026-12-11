@@ -48,16 +48,16 @@ export async function detailedReports(requestedDays = 30) {
       FROM crm_pipeline_stages s LEFT JOIN crm_opportunities o ON o.stage_id=s.id AND o.created_at>=now()-($1::text||' days')::interval
       GROUP BY s.id,s.name,s.position ORDER BY s.position`, args),
     pool.query(`SELECT c.id,c.display_name AS customer,coalesce(c.cnpj,'') AS cnpj,
-      round(sum(CASE WHEN (l.record_data->>'amount')~'^-?[0-9]+(\\.[0-9]+)?$' THEN (l.record_data->>'amount')::numeric ELSE 0 END),2) AS revenue,
-      count(DISTINCT l.order_number)::int AS orders
-      FROM production_import_lines l JOIN contacts c ON c.id=l.contact_id
-      WHERE coalesce(CASE WHEN (l.record_data->>'lastPurchase')~'^\\d{4}-\\d{2}-\\d{2}' THEN left(l.record_data->>'lastPurchase',10)::date END,l.updated_at::date)>=current_date-$1::int
+      round(sum(CASE WHEN (po.raw_data->>'amount')~'^-?[0-9]+([.,][0-9]+)?$' THEN replace(po.raw_data->>'amount',',','.')::numeric ELSE 0 END),2) AS revenue,
+      count(DISTINCT po.order_number)::int AS orders
+      FROM production_orders po JOIN contacts c ON c.id=po.contact_id
+      WHERE coalesce(po.order_date,po.created_at::date)>=current_date-$1::int
       GROUP BY c.id,c.display_name,c.cnpj ORDER BY revenue DESC LIMIT 50`, args),
-    pool.query(`SELECT coalesce(nullif(l.record_data->>'item',''),nullif(l.record_data->>'product',''),nullif(l.record_data->>'description',''),'Não informado') AS product,
-      round(sum(CASE WHEN (l.record_data->>'amount')~'^-?[0-9]+(\\.[0-9]+)?$' THEN (l.record_data->>'amount')::numeric ELSE 0 END),2) AS revenue,
-      count(DISTINCT l.order_number)::int AS orders,count(DISTINCT l.contact_id)::int AS customers
-      FROM production_import_lines l
-      WHERE coalesce(CASE WHEN (l.record_data->>'lastPurchase')~'^\\d{4}-\\d{2}-\\d{2}' THEN left(l.record_data->>'lastPurchase',10)::date END,l.updated_at::date)>=current_date-$1::int
+    pool.query(`SELECT coalesce(nullif(po.raw_data->>'item',''),nullif(po.raw_data->>'product',''),nullif(po.raw_data->>'description',''),'Não informado') AS product,
+      round(sum(CASE WHEN (po.raw_data->>'amount')~'^-?[0-9]+([.,][0-9]+)?$' THEN replace(po.raw_data->>'amount',',','.')::numeric ELSE 0 END),2) AS revenue,
+      count(DISTINCT po.order_number)::int AS orders,count(DISTINCT po.contact_id)::int AS customers
+      FROM production_orders po
+      WHERE coalesce(po.order_date,po.created_at::date)>=current_date-$1::int
       GROUP BY 1 ORDER BY revenue DESC LIMIT 50`, args),
     pool.query(`SELECT coalesce(nullif(c.primary_cnae,''),'Não informado') AS cnae,coalesce(max(c.cnae_description),'Sem descrição') AS description,
       count(DISTINCT o.id)::int AS opportunities,count(DISTINCT c.id)::int AS contacts,

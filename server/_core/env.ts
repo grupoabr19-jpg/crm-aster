@@ -4,6 +4,7 @@ export const ENV = {
   get evolutionApiUrl() { return process.env.EVOLUTION_API_URL ?? ""; },
   get evolutionApiKey() { return process.env.EVOLUTION_API_KEY ?? ""; },
   get evolutionInstanceName() { return process.env.EVOLUTION_INSTANCE_NAME ?? "evolution"; },
+  get evolutionWebhookToken() { return process.env.EVOLUTION_WEBHOOK_TOKEN ?? ""; },
   get frontendUrl() { return process.env.FRONTEND_URL ?? ""; },
   get groqBaseUrl() { return process.env.GROQ_BASE_URL ?? "https://api.groq.com/openai/v1"; },
   get groqApiKey() { return process.env.GROQ_API_KEY ?? ""; },

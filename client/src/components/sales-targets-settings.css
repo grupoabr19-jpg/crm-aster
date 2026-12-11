@@ -1,0 +1,22 @@
+.sales-target-settings{display:flex;flex-direction:column;gap:17px;padding:24px 28px;min-height:calc(100vh - 100px);overflow:auto;background:#f6f7fb;color:#293752}
+.sales-target-settings>header>span{color:#5273c9;font-size:10px;font-weight:800;letter-spacing:.12em}
+.sales-target-settings>header h2{margin:5px 0;color:#21345e;font-size:23px}
+.sales-target-settings>header p{margin:0;color:#748096;font-size:12px}
+.sales-target-toolbar{display:flex;align-items:flex-end;justify-content:space-between;gap:15px;padding:14px;border:1px solid #e3e8f1;border-radius:11px;background:#fff}
+.sales-target-toolbar form{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}
+.sales-target-toolbar label{display:flex;min-width:145px;flex-direction:column;gap:5px;color:#68738a;font-size:10px;font-weight:700}
+.sales-target-toolbar input,.sales-target-toolbar select{height:36px;padding:0 9px;border:1px solid #dce2ee;border-radius:7px;background:#fff;color:#2d3b57;font-family:inherit;font-size:12px}
+.sales-target-toolbar button{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 13px;border:0;border-radius:7px;background:#3156bc;color:#fff;font-size:11px;font-weight:700}
+.sales-target-toolbar button:disabled{opacity:.5}
+.sales-target-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:14px}
+.sales-target-panel{min-width:0;padding:14px;border:1px solid #e2e7f0;border-radius:11px;background:#fff}
+.sales-target-panel h3{display:flex;align-items:center;gap:8px;margin:0 0 11px;color:#293a60;font-size:14px}
+.sales-target-table-wrap{width:100%;overflow:auto}
+.sales-target-table-wrap table{width:100%;border-collapse:collapse;font-size:11px;white-space:nowrap}
+.sales-target-table-wrap th,.sales-target-table-wrap td{padding:9px 8px;border-bottom:1px solid #edf0f5;text-align:left}
+.sales-target-table-wrap th{color:#788296;font-size:9px;text-transform:uppercase}
+.sales-target-table-wrap td{color:#394761}
+.sales-target-empty{padding:18px;color:#7a8497;font-size:11px;text-align:center}
+.sales-target-error{padding:10px;border-radius:7px;background:#fff0f0;color:#a93e48;font-size:11px}
+@media(max-width:900px){.sales-target-settings{padding:18px 14px}.sales-target-columns{grid-template-columns:1fr}}
+@media(max-width:700px){.sales-target-toolbar{align-items:stretch;flex-direction:column}.sales-target-toolbar form{align-items:stretch;flex-direction:column}.sales-target-toolbar form label{width:100%}}

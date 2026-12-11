@@ -205,7 +205,7 @@ function mount() {
   if (overviewGrid && !$('#mapCustomerFilters')) overviewGrid.insertAdjacentHTML('beforebegin', `<article id="mapCustomerFilters" class="panel map-customer-filters">
     <div><span class="eyebrow">CARTEIRA NO MAPA</span><strong id="mapFilterResult">Carregando clientes...</strong></div>
     <label>Canal<select id="mapChannelFilter"><option value="">Todos</option><option value="retail">Varejo</option><option value="wholesale">Atacado</option></select></label>
-    <label>Situação<select id="mapPortfolioFilter"><option value="">Todos</option><option value="active">Ativos</option><option value="inactive">Inativos</option><option value="unknown">Sem classificação</option></select></label>
+    <label>Situação<select id="mapPortfolioFilter"><option value="">Todos</option><option value="active">Ativos</option><option value="inactive">Inativos</option><option value="prospect">Prospects</option><option value="unknown">Sem classificação</option></select></label>
     <label>Cidade<input id="mapCityFilter" placeholder="Ex.: Pouso Alegre"></label>
     <label>Vendedor<input id="mapSellerFilter" placeholder="Nome do vendedor"></label>
     <button class="secondary-button" type="button" data-feature-action="apply-map-filters">Aplicar filtros</button>
@@ -237,7 +237,7 @@ async function loadGeocodingStatus() {
   if (!target || !app) return;
   try {
     const status = await app.api('/api/geocoding/status');
-    target.textContent = `${Number(status.postal_code || 0).toLocaleString('pt-BR')} por CEP · ${Number(status.exact || 0).toLocaleString('pt-BR')} exatos · ${Number(status.municipality_center || 0).toLocaleString('pt-BR')} ainda no município · ${Number(status.pending || 0).toLocaleString('pt-BR')} com CEP pendente`;
+    target.textContent = `${Number(status.rooftop || 0).toLocaleString('pt-BR')} no endereço exato · ${Number(status.address || 0).toLocaleString('pt-BR')} no endereço/rua · ${Number(status.postal_code || 0).toLocaleString('pt-BR')} por CEP · ${Number(status.municipality_center || 0).toLocaleString('pt-BR')} no centro do município · ${Number(status.address_pending || status.pending || 0).toLocaleString('pt-BR')} aguardando endereço`;
   } catch (error) {
     target.textContent = `Precisão indisponível: ${error.message}`;
   }
@@ -556,6 +556,7 @@ function segmentsModalMarkup(data, enrichmentStatus) {
       · falhas ${Number(enrichmentStatus.failed || 0).toLocaleString('pt-BR')}
       · sem CNPJ válido ${Number(enrichmentStatus.missing_cnpj || 0).toLocaleString('pt-BR')}</div>
     <button class="secondary-button" type="button" data-feature-action="enrich-cnae">Consultar próximo lote de 5 CNPJs</button>
+    <button class="secondary-button" type="button" data-feature-action="sync-reference-cnaes">Sincronizar clientes e CNAEs da planilha</button>
     <button class="secondary-button" type="button" data-feature-action="reconcile-segments">Cruzar CNAEs existentes com clientes de referência</button>
     <form id="cnaeSegmentForm" class="segment-mapping-form">
       <label>CNAE fiscal<input name="cnae" inputmode="numeric" pattern="[0-9]{7}" maxlength="7" placeholder="7 dígitos" required></label>
@@ -760,6 +761,18 @@ document.addEventListener('click', async (event) => {
     } finally {
       button.disabled = false;
     }
+    return;
+  }
+  if (featureAction === 'sync-reference-cnaes') {
+    const button = event.target.closest('button');
+    button.disabled = true;
+    try {
+      const result = await app.api('/api/sync/reference-customers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      await Promise.all([app.loadLiveData(), app.loadOverviewCustomers()]);
+      await openSegments();
+      app.showToast(`${result.matched} clientes atualizados com CNAEs e segmentos.`);
+    } catch (error) { app.showToast(error.message); }
+    finally { button.disabled = false; }
     return;
   }
   if (featureAction === 'reconcile-segments') {

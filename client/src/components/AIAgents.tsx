@@ -4,16 +4,15 @@ import AIStudio from "./AIStudio";
 import "../ai-agents.css";
 import "../ai-provider-status.css";
 
-type Section = "operation" | "configuration" | "audit";
+type Section = "configuration" | "audit";
 
 export default function AIAgents() {
-  const [section, setSection] = useState<Section>("operation");
+  const [section, setSection] = useState<Section>("configuration");
   return (
     <section className="service-content ai-agents-page">
       <div className="service-hero">
         <div>
           <span className="service-kicker">AUTOMAÇÃO E IA</span>
-          <h2>Agentes de IA</h2>
           <p>
             Triagem contextual com a base única do CRM, especialista e decisões
             auditáveis.
@@ -23,7 +22,6 @@ export default function AIAgents() {
       <div className="service-tabs">
         {(
           [
-            ["operation", "Operação assistida"],
             ["configuration", "Configuração"],
             ["audit", "Auditoria"],
           ] as const
@@ -37,7 +35,6 @@ export default function AIAgents() {
           </button>
         ))}
       </div>
-      {section === "operation" && <AssistantOperation />}
       {section === "configuration" && <AIStudio />}
       {section === "audit" && <DecisionAudit />}
     </section>

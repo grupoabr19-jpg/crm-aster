@@ -1,6 +1,11 @@
 .ai-studio-home {
   min-height: 520px;
 }
+.ai-studio-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 16px;
+}
 .ai-studio-heading {
   display: flex;
   align-items: flex-start;
@@ -8,6 +13,7 @@
   gap: 24px;
   margin-bottom: 22px;
 }
+.bot-studio-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .ai-studio-heading h3,
 .wizard-step > h3 {
   margin: 0;
@@ -201,11 +207,19 @@
 }
 .agent-wizard > footer {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 14px 24px;
   border-top: 1px solid #e7ebf2;
   background: #fff;
+}
+.agent-wizard-error {
+  flex: 1;
+  margin: 0;
+  color: #b42318;
+  font-size: 12px;
+  line-height: 1.4;
 }
 .agent-wizard > footer > div {
   display: flex;

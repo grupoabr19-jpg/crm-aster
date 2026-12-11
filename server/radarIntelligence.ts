@@ -2,7 +2,8 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { z } from "zod";
 import { getDefaultOrganization, getPool } from "./db";
 import { cityKey, loadMunicipalities, syncCommercialTerritories, type Municipality } from "./territorySync";
-import { geocodeContactAddresses } from "./contactGeocoding";
+import { geocodeContactAddresses, geocodeContactAddressesWithGeoapify } from "./contactGeocoding";
+import * as XLSX from "xlsx";
 
 export const radarIntelligence = Router();
 const handle = (fn: (req: Request, res: Response) => Promise<void>) => (req: Request, res: Response, next: NextFunction) => { void fn(req, res).catch(next); };
@@ -11,6 +12,35 @@ const normalizedPlace = (city: unknown, state: unknown) => `${cityKey(city)}|${S
 let municipalityCache: Municipality[] | null = null;
 const municipalities = () => municipalityCache ??= loadMunicipalities();
 const municipalityMap = () => new Map(municipalities().map(item => [normalizedPlace(item.city, item.state), item]));
+const REFERENCE_SHEET_ID = process.env.RADAR_REFERENCE_SHEET_ID || "1WO58NjIIxslftuDX1_CwJP1H4xc7CfrYxJHN-Nb1Epw";
+
+async function syncReferenceCustomerCnaes() {
+  const response = await fetch(`https://docs.google.com/spreadsheets/d/${REFERENCE_SHEET_ID}/export?format=xlsx`, { signal: AbortSignal.timeout(45_000) });
+  if (!response.ok) throw new Error(`Não foi possível baixar a planilha de referência (${response.status}).`);
+  const workbook = XLSX.read(Buffer.from(await response.arrayBuffer()), { type: "buffer", raw: false });
+  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(workbook.Sheets["Clientes Enriquecidos"], { defval: "" });
+  const pool = await getPool();
+  if (!pool) throw new Error("Database is not available");
+  const org = await getDefaultOrganization();
+  let matched = 0;
+  for (const row of rows) {
+    const cnpj = digits(row.CNPJ);
+    const primary = digits(row["CNAE Principal"]);
+    if (cnpj.length !== 14 || primary.length !== 7) continue;
+    const segment = String(row.Segmento || "").trim() || null;
+    const secondary = String(row["CNAEs Secundários"] || "").trim() || null;
+    const description = String(row["Descrição CNAE Principal"] || "").trim() || null;
+    const result = await pool.query(
+      `UPDATE contacts SET primary_cnae=$3,cnae_description=$4,
+         raw_data=jsonb_set(jsonb_set(coalesce(raw_data,'{}'::jsonb),'{referenceSpreadsheet}',to_jsonb($5::text),true),'{import_metrics}',
+           coalesce(raw_data->'import_metrics','{}'::jsonb)||jsonb_build_object('segment',$6::text,'secondaryCnaes',$7::text)),updated_at=now()
+       WHERE organization_id=$1 AND regexp_replace(coalesce(cnpj,''),'[^0-9]','','g')=$2 RETURNING id`,
+      [org.id, cnpj, primary, description, REFERENCE_SHEET_ID, segment, secondary]
+    );
+    matched += result.rowCount ?? 0;
+  }
+  return { source: REFERENCE_SHEET_ID, rows: rows.length, matched };
+}
 
 async function publicJson(url: string) {
   const response = await fetch(url, { headers: { "user-agent": "CRM-Aster/1.0 contato@grupoabr.com.br" }, signal: AbortSignal.timeout(20_000) });
@@ -300,20 +330,43 @@ radarIntelligence.put("/segments/cnae-mappings/:cnae", handle(async (req, res) =
 }));
 
 radarIntelligence.post("/sync/google-sheet", handle(async (_req, res) => { res.json(await syncCommercialTerritories()); }));
+radarIntelligence.post("/sync/reference-customers", handle(async (_req, res) => { res.json(await syncReferenceCustomerCnaes()); }));
+radarIntelligence.get("/criteria", handle(async (_req, res) => {
+  const pool = await getPool();
+  const row = (await pool.query("SELECT setting_value FROM crm_settings WHERE setting_key='radar_criteria' ORDER BY updated_at DESC LIMIT 1")).rows[0];
+  res.json(row?.setting_value ?? { inactive: 30, active: 35, prospect: 20, cnae: 15 });
+}));
+radarIntelligence.put("/criteria", handle(async (req, res) => {
+  const parsed = z.object({ inactive: z.number().int().min(0).max(100), active: z.number().int().min(0).max(100), prospect: z.number().int().min(0).max(100), cnae: z.number().int().min(0).max(100) }).safeParse(req.body);
+  if (!parsed.success || Object.values(parsed.data).reduce((sum, value) => sum + value, 0) !== 100) { res.status(400).json({ error: "A soma dos pesos deve ser exatamente 100." }); return; }
+  const pool = await getPool();
+  await pool.query(`INSERT INTO crm_settings(organization_id,setting_key,setting_value) SELECT id,'radar_criteria',$1 FROM organizations ORDER BY created_at LIMIT 1 ON CONFLICT(organization_id,setting_key) DO UPDATE SET setting_value=EXCLUDED.setting_value,updated_at=now()`, [JSON.stringify(parsed.data)]);
+  res.json(parsed.data);
+}));
 
 radarIntelligence.get("/geocoding/status", handle(async (_req, res) => {
   const org = await getDefaultOrganization(), pool = await getPool();
   const { rows } = await pool.query(
     `SELECT
+       count(*) FILTER (WHERE raw_data->'geocoding'->>'accuracy'='rooftop')::int AS rooftop,
+       count(*) FILTER (WHERE raw_data->'geocoding'->>'accuracy'='address')::int AS address,
        count(*) FILTER (WHERE coalesce(raw_data->'geocoding'->>'accuracy','municipality_center') IN ('address','rooftop'))::int AS exact,
+       count(*) FILTER (WHERE raw_data->'geocoding'->>'accuracy'='street')::int AS street,
        count(*) FILTER (WHERE raw_data->'geocoding'->>'accuracy'='postal_code')::int AS postal_code,
        count(*) FILTER (WHERE coalesce(raw_data->'geocoding'->>'accuracy','municipality_center')='municipality_center')::int AS municipality_center,
+       count(*) FILTER (WHERE nullif(trim(address),'') IS NOT NULL AND length(regexp_replace(coalesce(postal_code,''),'[^0-9]','','g'))=8
+         AND coalesce(raw_data->'geocoding'->>'accuracy','municipality_center') NOT IN ('address','rooftop','street'))::int AS address_pending,
        count(*) FILTER (WHERE length(regexp_replace(coalesce(postal_code,''),'[^0-9]','','g'))=8
-         AND coalesce(raw_data->'geocoding'->>'accuracy','municipality_center') NOT IN ('postal_code','address','rooftop'))::int AS pending
-     FROM contacts WHERE organization_id=$1 AND status<>'prospect'`,
+         AND coalesce(raw_data->'geocoding'->>'accuracy','municipality_center') NOT IN ('postal_code','address','rooftop','street'))::int AS pending
+     FROM contacts WHERE organization_id=$1`,
     [org.id],
   );
   res.json(rows[0]);
+}));
+
+radarIntelligence.post("/geocoding/address-batch", handle(async (_req, res) => {
+  const org = await getDefaultOrganization(), pool = await getPool();
+  res.json(await geocodeContactAddressesWithGeoapify(pool, org.id));
 }));
 
 radarIntelligence.post("/geocoding/addresses", handle(async (req, res) => {

@@ -1,0 +1,7 @@
+[submodule "Radar comercial"]
+	path = Radar comercial
+	url = https://github.com/grupoabr19-jpg/radar-comercial.git
+
+[submodule "painel_comercial_tv"]
+	path = painel_comercial_tv
+	url = https://github.com/thialmeida85/painel_gestao_a_vista.git

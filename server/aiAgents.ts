@@ -1,7 +1,10 @@
+import { createHash } from "node:crypto";
 import { ENV } from "./_core/env";
 import { getDefaultOrganization, getPool } from "./db";
 import { runtimeAICredential } from "./serviceAdministration";
 import { evolutionApi } from "./evolution";
+import { finishAIMessageRun, reserveAIMessageRun, sendAIReplyIfAuthorized, setConversationAutomationState } from "./aiAuthorization";
+import { cityKey } from "./territorySync";
 
 export type AgentRoute = "triage" | "specialist";
 export type LeadStage =
@@ -17,12 +20,40 @@ export interface AgentDecision {
   intent: string;
   leadStage: LeadStage;
   confidence: number;
-  collected: { name?: string; cnpj?: string; need?: string; product?: string };
+  collected: {
+    name?: string;
+    cnpj?: string;
+    need?: string;
+    product?: string;
+    city?: string;
+    state?: string;
+    purchaseVolume?: string;
+    purchaseTiming?: string;
+    customerType?: string;
+    deliveryCityConfirmed?: boolean;
+    qualificationReady?: boolean;
+    callbackAt?: string;
+  };
   reply: string;
   reason: string;
 }
 
-const TRIAGE_SYSTEM = `Você é o agente de triagem do Grupo ABR. Classifique a intenção, extraia nome, CNPJ, necessidade e produto, e indique a etapa do funil. Responda SOMENTE JSON válido com: route (triage ou specialist), intent, leadStage (novo, qualificando, cotacao, negociacao, ganho ou perdido), confidence (0 a 1), collected (name, cnpj, need, product), reply e reason. Use specialist somente para pergunta técnica complexa, cotação detalhada ou operação que exija múltiplas consultas/ferramentas.`;
+const TRIAGE_SYSTEM = `Você é um consultor comercial atencioso do Grupo ABR. Converse com naturalidade, demonstre que entendeu a resposta do cliente e faça perguntas úteis sem soar como formulário ou interrogatório. Seu objetivo é entender bem a oportunidade antes de encaminhar: nome, empresa/CNPJ quando disponível, cidade e UF, produto ou necessidade, aplicação/uso, volume aproximado e quando pretende comprar. Não peça informação que já esteja no histórico, CRM ou previouslyCollected; CNPJ e volume podem ficar sem resposta se o cliente não souber ou não quiser informar. Faça uma pergunta por vez (no máximo duas que sejam diretamente relacionadas), explique brevemente por que pergunta quando isso ajudar e reconheça o que o cliente acabou de contar.
+
+Marque collected.qualificationReady=true somente quando tiver produto/necessidade, cidade e UF, e já tiver tentado entender aplicação e prazo/urgência; volume e identificação da empresa devem ser coletados quando o cliente puder informar. Antes desse ponto, continue conversando e não diga que encaminhou nem que agendou. Quando estiver pronto, indique se o cliente prefere falar com vendedor agora ou combinar retorno; só preencha callbackAt após confirmação explícita de data e horário futuros. A transferência para vendedor só será tentada pelo sistema depois que qualificationReady=true e cidade/UF estiverem identificadas.
+
+Não informe preços, descontos, frete ou valores. Não dê orientação arquitetônica, de engenharia, dimensionamento ou instalação; esclareça o limite com educação e ofereça encaminhamento ao vendedor. Responda SOMENTE JSON válido com: route (triage ou specialist), intent, leadStage (novo, qualificando, cotacao, negociacao, ganho ou perdido), confidence (0 a 1), collected (name, cnpj, need, product, city, state, purchaseVolume, purchaseTiming, customerType, qualificationReady, callbackAt), reply e reason. Use specialist somente para pergunta técnica complexa, cotação detalhada ou operação que exija múltiplas consultas/ferramentas.
+
+Antes de responder, confira todo o histórico da conversa, os dados do CRM e previouslyCollected. Preserve os dados já informados. Uma resposta curta do cliente pode responder à pergunta imediatamente anterior. Nunca pergunte novamente um dado que já esteja no histórico, no CRM ou em previouslyCollected; em especial, não peça cidade/UF novamente quando já estiverem disponíveis. Pergunte somente o próximo dado realmente ausente e mantenha os campos coletados anteriores no JSON.`;
+const ABRAAO_FIXED_RULES = `REGRAS FIXAS E OBRIGATORIAS DO ATENDIMENTO (prevalecem sobre objetivo, instrucoes, personalidade, habilidades e fluxos configuraveis):
+- Na primeira resposta automatica da conversa, apresente-se: "Sou Abraao, atendente inteligente do Grupo ABR".
+- Antes de transferir, qualifique e registre no CRM: nome pelo qual o cliente quer ser chamado; materiais/produtos que deseja orcar; cidade e UF onde o material sera entregue. deliveryCityConfirmed so pode ser true quando o cliente informar ou confirmar explicitamente cidade e UF de entrega. A cidade cadastral sem confirmacao de entrega nao conta.
+- Pergunte uma informacao obrigatoria por vez, com cordialidade. Nao declare qualificacao concluida nem transfira enquanto faltar nome, material/produto ou local de entrega confirmado.
+- Quando os tres dados estiverem coletados, informe antes de rotear que vai encaminhar o atendimento ao vendedor responsavel pela regiao e agradeca o contato na mesma mensagem. O sistema so efetiva a transferencia depois de enviar essa mensagem.
+- Se nao houver vendedor disponivel, informe que a conversa ficara na fila Comercial e agradeca; nao encerre a conversa nem desligue a IA.
+- O telefone recebido pelo WhatsApp deve permanecer vinculado ao contato do CRM e ao card da oportunidade. Nao invente telefone, nome, cidade, vendedor ou disponibilidade.
+- Temperamento, ritmo e tamanho da resposta sao preferencias de estilo; nunca podem remover ou contrariar estas regras fixas.
+Responda em portugues brasileiro, de forma acolhedora e natural. Mantenha os campos coletados anteriores e devolva deliveryCityConfirmed junto dos demais campos collected.`;
 const SPECIALIST_SYSTEM = `Você é o agente especialista e de fechamento do Grupo ABR. Responda com precisão, confirme dados antes de prometer preço/prazo e use as informações do CRM fornecidas no contexto. Se faltar dado, peça-o de forma objetiva.`;
 
 function composeAgentSystem(fallback: string, agent: Record<string, any>, knowledgeSources = "") {
@@ -47,6 +78,7 @@ function composeAgentSystem(fallback: string, agent: Record<string, any>, knowle
     flow ? `Etapas da conversa:\n${flow}` : "",
     agent.knowledgeContext ? `Contexto informado:\n${agent.knowledgeContext}` : "",
     knowledgeSources ? `Base de conhecimento vinculada:\n${knowledgeSources.slice(0, 30000)}` : "",
+    fallback === TRIAGE_SYSTEM ? ABRAAO_FIXED_RULES : "",
   ].filter(Boolean).join("\n\n");
 }
 
@@ -156,7 +188,7 @@ async function callModel(
   return data.choices?.[0]?.message?.content?.trim() ?? "";
 }
 
-async function configuredAgent(type: AgentRoute, fallback: string) {
+async function configuredAgent(type: AgentRoute, fallback: string, agentId?: string) {
   const pool = await getPool();
   if (!pool)
     return {
@@ -171,10 +203,11 @@ async function configuredAgent(type: AgentRoute, fallback: string) {
     `SELECT a.id,a.objective,a.instructions,a.knowledge_context AS "knowledgeContext",a.temperature,a.enabled,a.provider,a.model,
       a.identity,a.behavior,a.skills,a.conversation_flow AS "conversationFlow",a.activation,
       coalesce((SELECT string_agg(concat_ws(E'\n',s.title,s.content,s.source_url),E'\n\n') FROM crm_ai_agent_knowledge ak JOIN crm_ai_knowledge_sources s ON s.knowledge_base_id=ak.knowledge_base_id WHERE ak.agent_id=a.id AND s.status='ready'),'') AS "knowledgeSources"
-      FROM crm_ai_agents a WHERE a.agent_type=$1 AND a.organization_id=$2 AND a.status='published' ORDER BY a.updated_at DESC LIMIT 1`,
-    [type, organization.id]
+      FROM crm_ai_agents a WHERE a.agent_type=$1 AND a.organization_id=$2 AND a.status='published' AND ($3::uuid IS NULL OR a.id=$3::uuid) ORDER BY a.updated_at DESC LIMIT 1`,
+    [type, organization.id, agentId || null]
   );
   const a = r.rows[0];
+  if (!a && agentId) throw new Error("Agente atribuído indisponível");
   if (!a)
     return {
       system: fallback,
@@ -218,9 +251,10 @@ async function configuredRuntime(
 
 export async function triageLead(
   message: string,
-  context?: string
+  context?: string,
+  agentId?: string
 ): Promise<AgentDecision> {
-  const config = await configuredAgent("triage", TRIAGE_SYSTEM);
+  const config = await configuredAgent("triage", TRIAGE_SYSTEM, agentId);
   if (!config.enabled) throw new Error("Agente de triagem desativado");
   const runtime = await configuredRuntime(
     "triage",
@@ -231,7 +265,7 @@ export async function triageLead(
     runtime.baseUrl,
     runtime.apiKey,
     runtime.model,
-    config.system,
+    `${config.system}\n\nNunca diga que um retorno foi agendado. Só preencha collected.callbackAt quando o cliente confirmar explicitamente uma data e horário futuros, em ISO 8601 com fuso America/Sao_Paulo. Se a preferência estiver vaga, pergunte data e horário.`,
     `${context ? `Contexto do CRM:\n${context}\n\n` : ""}Mensagem do lead:\n${message}`,
     config.temperature,
     runtime.provider
@@ -409,6 +443,14 @@ export function normalizeAgentDecision(value: unknown): AgentDecision {
       cnpj: cleanCollected(collected.cnpj, 30),
       need: cleanCollected(collected.need, 1000),
       product: cleanCollected(collected.product, 500),
+      city: cleanCollected(collected.city, 200),
+      state: cleanCollected(collected.state, 2)?.toUpperCase(),
+      purchaseVolume: cleanCollected(collected.purchaseVolume, 300),
+      purchaseTiming: cleanCollected(collected.purchaseTiming, 300),
+      customerType: cleanCollected(collected.customerType, 200),
+      deliveryCityConfirmed: collected.deliveryCityConfirmed === true,
+      qualificationReady: collected.qualificationReady === true,
+      callbackAt: cleanCallbackAt(collected.callbackAt),
     },
     reply: String(raw.reply || "").slice(0, 4000),
     reason: String(raw.reason || "").slice(0, 2000),
@@ -420,10 +462,207 @@ function cleanCollected(value: unknown, max: number) {
   return text ? text.slice(0, max) : undefined;
 }
 
+function usableContactName(value: unknown) {
+  const name = cleanCollected(value, 200);
+  if (!name || /^(?:cliente|contato|desconhecido|unknown)$/i.test(name)) return undefined;
+  const digits = name.replace(/\D/g, "");
+  return digits.length >= 7 && digits.length / name.length >= 0.65 ? undefined : name;
+}
+
+export function isSalesLeadQualified(collected: AgentDecision["collected"]) {
+  return Boolean(
+    usableContactName(collected.name) &&
+    cleanCollected(collected.product || collected.need, 500) &&
+    collected.deliveryCityConfirmed === true &&
+    cleanCollected(collected.city, 200) &&
+    /^[A-Z]{2}$/.test(String(collected.state || "").toUpperCase()),
+  );
+}
+
+function nextSalesQualificationQuestion(collected: AgentDecision["collected"]) {
+  if (!usableContactName(collected.name)) return "Para eu registrar seu atendimento, como posso te chamar?";
+  if (!collected.deliveryCityConfirmed || !cleanCollected(collected.city, 200) || !/^[A-Z]{2}$/.test(String(collected.state || "").toUpperCase()))
+    return "Em qual cidade e estado será a entrega do material?";
+  if (!cleanCollected(collected.product || collected.need, 500))
+    return "Quais materiais você gostaria de orçar?";
+  return "";
+}
+
+function cleanCallbackAt(value: unknown) {
+  if (typeof value !== "string" || !/(?:Z|[+-]\d{2}:\d{2})$/i.test(value.trim())) return undefined;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+}
+
+export function salesAgentReply(input: string, reply: string, strict: boolean, hasOrigin = false): string {
+  if (!strict) return reply;
+  const location = hasOrigin ? "Vou encaminhar sua solicitação ao atendimento comercial." : "Qual é sua cidade e UF?";
+  if (/\b(pre[cç]o|valor|or[cç]amento|cota[cç][aã]o|desconto|quanto custa|frete)\b/i.test(input))
+    return `Um vendedor pode confirmar preços e condições comerciais. ${location}`;
+  if (/\b(dimensionamento|dimensionar|c[aá]lculo|calcular|engenharia|arquitetura|projeto estrutural|qual espessura|qual v[aã]o|suporta quant|carga m[aá]xima)\b/i.test(input))
+    return `A equipe técnica pode orientar sua aplicação com segurança. ${location}`;
+  if (/R\s*\$\s*\d|\b\d+(?:[,.]\d+)?\s*(?:reais|BRL|por\s*(?:kg|m2|m²|unidade))\b/i.test(reply))
+    return `Um vendedor pode confirmar preços e condições comerciais. ${location}`;
+  if (/\b(?:use|utilize|recomendo|indico|especifique)\b.{0,60}\b(?:mm|espessura|v[aã]o|carga|inclina[cç][aã]o)\b/i.test(reply))
+    return `A equipe técnica pode orientar sua aplicação com segurança. ${location}`;
+  return reply;
+}
+
+function normalizedName(value: string): string {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLocaleLowerCase("pt-BR").replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+type HandoffUser = {
+  name: string | null;
+  email: string;
+  availability_status: string;
+  last_seen_at: Date | string | null;
+  department_id?: string;
+  department_name?: string;
+};
+
+export function chooseSalesHandoffTarget(
+  territorialUser: HandoffUser | undefined,
+  fallbackUsers: HandoffUser[],
+  now = Date.now(),
+) {
+  const isOnline = (user: HandoffUser) => Boolean(user.last_seen_at && new Date(user.last_seen_at).getTime() >= now - 120_000);
+  const territorialAvailable = Boolean(territorialUser && territorialUser.availability_status === "available" && isOnline(territorialUser));
+  const fallback = fallbackUsers.find(user => user.availability_status === "available" && isOnline(user));
+  const assigned = territorialAvailable ? territorialUser : fallback;
+  const availabilityAtTransfer = !territorialUser
+    ? "unmapped"
+    : !isOnline(territorialUser)
+      ? "offline"
+      : territorialUser.availability_status;
+  return {
+    assigned,
+    territorialAvailable,
+    availabilityAtTransfer,
+    transferKind: territorialAvailable ? "territorial" as const : "contingency" as const,
+    transferResult: assigned ? "assigned" as const : "queued" as const,
+  };
+}
+
+export function isWithinBusinessHours(date: Date, timezone: string, schedule: Record<string, any>) {
+  if (!Number.isFinite(date.getTime())) return false;
+  const aliases: Record<string, string[]> = {
+    sun: ["sun", "sunday", "domingo"], mon: ["mon", "monday", "segunda"],
+    tue: ["tue", "tuesday", "terca", "terça"], wed: ["wed", "wednesday", "quarta"],
+    thu: ["thu", "thursday", "quinta"], fri: ["fri", "friday", "sexta"],
+    sat: ["sat", "saturday", "sabado", "sábado"],
+  };
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: timezone, weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(date);
+    const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    const day = String(values.weekday || "").toLowerCase().slice(0, 3);
+    const rule = Object.entries(schedule).find(([key]) => aliases[day]?.includes(key.toLowerCase()))?.[1];
+    if (!rule || rule.active === false || rule.enabled === false) return false;
+    const start = String(rule.start || rule.from || "");
+    const end = String(rule.end || rule.to || "");
+    const current = `${values.hour === "24" ? "00" : values.hour}:${values.minute}`;
+    if (![start, end].every(value => /^([01]\d|2[0-3]):[0-5]\d$/.test(value))) return false;
+    return start <= end ? current >= start && current <= end : current >= start || current <= end;
+  } catch {
+    return false;
+  }
+}
+
+async function resolveSalesHandoff(pool: NonNullable<Awaited<ReturnType<typeof getPool>>>, city: string, state: string, channel: string | null) {
+  const matches = (await pool.query(
+    `SELECT r.id,r.seller_name,r.channel FROM commercial_region_cities rc
+     JOIN commercial_regions r ON r.id=rc.region_id
+     WHERE r.active=true AND rc.coverage_type='current' AND rc.city_key=$1 AND rc.state=$2
+       AND ($3::text IS NULL OR r.channel=$3)
+     ORDER BY CASE WHEN r.channel='retail' THEN 0 ELSE 1 END,r.name`,
+    [cityKey(city), state.toUpperCase(), channel || null]
+  )).rows;
+  const sellers: string[] = [...new Set<string>(matches.map((row: { seller_name?: string }) => String(row.seller_name || "").trim()).filter(Boolean))];
+  const users: HandoffUser[] = (await pool.query(
+    "SELECT name,email,availability_status,last_seen_at FROM users WHERE active=true AND email IS NOT NULL",
+  )).rows;
+  const territorialSeller = sellers.length === 1 ? sellers[0] : null;
+  const territorialUser = territorialSeller
+    ? users.find(user => normalizedName(String(user.name || "")) === normalizedName(territorialSeller))
+    : undefined;
+  const department = (await pool.query(
+    "SELECT id,name FROM crm_departments WHERE active=true AND lower(name) IN ('comercial','geral') ORDER BY CASE WHEN lower(name)='comercial' THEN 0 ELSE 1 END LIMIT 1"
+  )).rows[0];
+  let fallback: HandoffUser | undefined;
+  if (!(territorialUser?.availability_status === "available" && territorialUser.last_seen_at && new Date(territorialUser.last_seen_at).getTime() >= Date.now() - 120_000) && department?.id) {
+    fallback = (await pool.query(
+      `SELECT u.name,u.email,u.availability_status,u.last_seen_at,dm.department_id,d.name AS department_name FROM users u
+       JOIN crm_department_members dm ON dm.user_id=u.id AND dm.department_id=$1
+       JOIN crm_departments d ON d.id=dm.department_id AND d.active=true
+       WHERE u.active=true AND u.role='operator' AND u.availability_status='available'
+         AND u.last_seen_at >= now()-interval '2 minutes'
+         AND ($2::text IS NULL OR lower(u.email)<>lower($2))
+       ORDER BY (SELECT count(*) FROM crm_conversations c WHERE lower(c.assigned_to)=lower(u.email) AND c.status IN ('open','waiting')) ASC,
+         u.last_signed_in ASC,u.id LIMIT 1`,
+      [department.id, territorialUser?.email ?? null],
+    )).rows[0];
+  }
+  if (!(territorialUser?.availability_status === "available" && territorialUser.last_seen_at && new Date(territorialUser.last_seen_at).getTime() >= Date.now() - 120_000) && !fallback) {
+    fallback = (await pool.query(
+      `SELECT u.name,u.email,u.availability_status,u.last_seen_at,dm.department_id,d.name AS department_name FROM users u
+       JOIN crm_department_members dm ON dm.user_id=u.id
+       JOIN crm_departments d ON d.id=dm.department_id AND d.active=true
+       WHERE u.active=true AND u.role='operator' AND u.availability_status='available'
+         AND u.last_seen_at >= now()-interval '2 minutes'
+         AND ($1::text IS NULL OR lower(u.email)<>lower($1))
+       ORDER BY CASE WHEN lower(d.name)='comercial' THEN 0 ELSE 1 END,
+         (SELECT count(*) FROM crm_conversations c WHERE lower(c.assigned_to)=lower(u.email) AND c.status IN ('open','waiting')) ASC,
+         u.last_signed_in ASC,u.id LIMIT 1`,
+      [territorialUser?.email ?? null],
+    )).rows[0];
+  }
+  const route = chooseSalesHandoffTarget(territorialUser, fallback ? [fallback] : []);
+  const assignedUser = route.assigned;
+  return {
+    sellerName: assignedUser?.name ?? territorialSeller,
+    territorialSeller,
+    territorialSellerEmail: territorialUser?.email ?? null,
+    regionName: sellers.length === 1 ? String(matches[0]?.name ?? "") : null,
+    assignedSellerName: assignedUser?.name ?? null,
+    assignedDepartmentName: "department_name" in (assignedUser ?? {})
+      ? (assignedUser as typeof fallback)?.department_name ?? null
+      : department?.name ?? null,
+    assignedTo: assignedUser?.email ?? null,
+    departmentId: assignedUser && "department_id" in assignedUser
+      ? assignedUser.department_id
+      : department?.id ?? null,
+    availabilityAtTransfer: route.availabilityAtTransfer,
+    transferKind: route.transferKind,
+    transferResult: route.transferResult,
+  };
+}
+
+export function mergeCollected(
+  previous: AgentDecision["collected"],
+  current: AgentDecision["collected"]
+): AgentDecision["collected"] {
+  return {
+    name: current.name || previous.name,
+    cnpj: current.cnpj || previous.cnpj,
+    need: current.need || previous.need,
+    product: current.product || previous.product,
+    city: current.city || previous.city,
+    state: current.state || previous.state,
+    purchaseVolume: current.purchaseVolume || previous.purchaseVolume,
+    purchaseTiming: current.purchaseTiming || previous.purchaseTiming,
+    customerType: current.customerType || previous.customerType,
+    deliveryCityConfirmed: current.deliveryCityConfirmed === true || previous.deliveryCityConfirmed === true,
+    qualificationReady: current.qualificationReady || previous.qualificationReady,
+    callbackAt: current.callbackAt,
+  };
+}
+
 export async function processConversationWithAI(
   conversationId: string,
   actor: string,
-  sourceMessageId?: string
+  sourceMessageId?: string,
+  agentId?: string
 ) {
   const pool = await getPool();
   if (!pool) throw new Error("Banco de dados indisponível");
@@ -446,8 +685,11 @@ export async function processConversationWithAI(
     );
   const messages = (
     await pool.query(
-      `SELECT direction,body,created_at FROM crm_messages WHERE external_key=$1 AND trim(body)<>'' ORDER BY created_at DESC LIMIT 20`,
-      [conversation.external_key]
+      `SELECT direction,body,created_at FROM crm_messages
+       WHERE evolution_instance_name=$1 AND external_key=$2 AND trim(body)<>''
+         AND ($3::text IS NULL OR external_id=$3)
+       ORDER BY created_at DESC LIMIT 20`,
+      [conversation.evolution_instance_name, conversation.external_key, sourceMessageId ?? null]
     )
   ).rows.reverse();
   const latestInbound = [...messages]
@@ -458,7 +700,7 @@ export async function processConversationWithAI(
   const contact = conversation.contact_id
     ? (
         await pool.query(
-          `SELECT id,display_name,legal_name,cnpj,phone,email,city,state,owner_name,last_purchase_at,status FROM contacts WHERE id=$1`,
+          `SELECT id,display_name,legal_name,cnpj,phone,email,city,state,sales_channel,owner_name,last_purchase_at,status FROM contacts WHERE id=$1`,
           [conversation.contact_id]
         )
       ).rows[0]
@@ -479,17 +721,58 @@ export async function processConversationWithAI(
         )
       ).rows
     : [];
+  const previousDecisions: Array<{ collected: unknown }> = (
+    await pool.query(
+      `SELECT collected FROM crm_ai_decisions
+       WHERE conversation_id=$1 AND collected IS NOT NULL
+       ORDER BY created_at DESC LIMIT 12`,
+      [conversationId]
+    )
+  ).rows;
+  const previouslyCollected = previousDecisions
+    .reverse()
+    .reduce(
+      (collected: AgentDecision["collected"], row: { collected: unknown }) =>
+        mergeCollected(
+          collected,
+          normalizeAgentDecision({ collected: row.collected }).collected
+        ),
+      {
+        // Endereco cadastral nao comprova o local de entrega informado pelo cliente.
+      }
+    );
   const contextSnapshot = {
     contact,
     products,
     orders,
+    previouslyCollected,
+    currentTime: new Date().toISOString(),
+    timeZone: "America/Sao_Paulo",
     conversation: messages.slice(-12),
   };
   const context = JSON.stringify(contextSnapshot).slice(0, 12_000);
-  const decision = await triageLead(String(latestInbound.body), context);
-  const escalated = shouldEscalate(decision);
+  const decision = await triageLead(String(latestInbound.body), context, agentId);
+  decision.collected = mergeCollected(previouslyCollected, decision.collected);
+  // Para agentes atribuidos como triagem, qualificar e encaminhar sao regras fixas;
+  // nao podem ser desativadas por uma preferencia editavel do agente.
+  const strictSalesAgent = Boolean(agentId);
+  decision.collected.name = usableContactName(decision.collected.name) || usableContactName(contact?.display_name);
+  decision.collected.qualificationReady = isSalesLeadQualified(decision.collected);
+  if (!decision.collected.qualificationReady) decision.leadStage = "qualificando";
+  const escalated = !strictSalesAgent && shouldEscalate(decision);
   if (escalated)
     decision.reply = await specialistReply(String(latestInbound.body), context);
+  decision.reply = salesAgentReply(String(latestInbound.body), decision.reply, strictSalesAgent,
+    decision.collected.qualificationReady === true);
+  if (strictSalesAgent) {
+    const firstReply = previousDecisions.length === 0;
+    const greeting = "Ol\u00e1! Sou Abra\u00e3o, atendente inteligente do Grupo ABR.";
+    if (!decision.collected.qualificationReady) {
+      decision.reply = `${firstReply ? `${greeting} ` : "Obrigado por me contar. "}${nextSalesQualificationQuestion(decision.collected)}`;
+    } else if (firstReply) {
+      decision.reply = `${greeting} ${decision.reply}`;
+    }
+  }
   const organization = await getDefaultOrganization();
   const client = await pool.connect();
   try {
@@ -507,8 +790,8 @@ export async function processConversationWithAI(
     if (!contactId)
       contactId = (
         await client.query(
-          `INSERT INTO contacts(organization_id,display_name,legal_name,cnpj,phone,raw_data)
-      VALUES($1,$2,$2,$3,$4,$5) RETURNING id`,
+          `INSERT INTO contacts(organization_id,display_name,legal_name,cnpj,phone,city,state,raw_data)
+      VALUES($1,$2,$2,$3,$4,$5,$6,$7) RETURNING id`,
           [
             organization.id,
             decision.collected.name ||
@@ -516,9 +799,17 @@ export async function processConversationWithAI(
               conversation.phone,
             cnpj,
             conversation.phone,
+            null,
+            null,
             JSON.stringify({
               ai_need: decision.collected.need,
               ai_product: decision.collected.product,
+              ai_purchase_volume: decision.collected.purchaseVolume,
+              ai_purchase_timing: decision.collected.purchaseTiming,
+              ai_customer_type: decision.collected.customerType,
+              ai_city: decision.collected.city,
+              ai_state: decision.collected.state,
+              ai_delivery_city_confirmed: decision.collected.deliveryCityConfirmed === true,
             }),
           ]
         )
@@ -526,7 +817,8 @@ export async function processConversationWithAI(
     else
       await client.query(
         `UPDATE contacts SET display_name=CASE WHEN ($2::text IS NOT NULL AND (display_name=phone OR display_name LIKE '%@%')) THEN $2 ELSE display_name END,
-      cnpj=coalesce(cnpj,$3),raw_data=coalesce(raw_data,'{}'::jsonb)||$4::jsonb,updated_at=now() WHERE id=$1`,
+      cnpj=coalesce(cnpj,$3),
+      raw_data=coalesce(raw_data,'{}'::jsonb)||$4::jsonb,updated_at=now() WHERE id=$1`,
         [
           contactId,
           decision.collected.name || null,
@@ -534,6 +826,12 @@ export async function processConversationWithAI(
           JSON.stringify({
             ai_need: decision.collected.need,
             ai_product: decision.collected.product,
+            ai_purchase_volume: decision.collected.purchaseVolume,
+            ai_purchase_timing: decision.collected.purchaseTiming,
+            ai_customer_type: decision.collected.customerType,
+            ai_city: decision.collected.city,
+            ai_state: decision.collected.state,
+            ai_delivery_city_confirmed: decision.collected.deliveryCityConfirmed === true,
           }),
         ]
       );
@@ -550,6 +848,18 @@ export async function processConversationWithAI(
           [contactId]
         )
       ).rows[0];
+    if (strictSalesAgent && !opportunity) {
+      opportunity = (await client.query(
+        `INSERT INTO crm_opportunities(title,stage_id,pipeline_id,contact_id,conversation_id,next_action,source)
+         SELECT $1,s.id,s.pipeline_id,$2,$3,$4,'ai_triage'
+         FROM crm_pipeline_stages s JOIN crm_pipelines p ON p.id=s.pipeline_id
+         WHERE p.kind='lead' AND s.position=1 ORDER BY p.id LIMIT 1 RETURNING *`,
+        [`Orcamento - ${decision.collected.name || conversation.display_name || conversation.phone || "Novo contato"}`,
+          contactId, conversationId,
+          [decision.collected.product, decision.collected.need].filter(Boolean).join(" | ").slice(0, 500) || "Qualificacao inicial"],
+      )).rows[0];
+      if (!opportunity) throw new Error("Funil de leads nao configurado para criar o card da qualificacao.");
+    }
     if (opportunity) {
       const stage = (
         await client.query(
@@ -570,7 +880,7 @@ export async function processConversationWithAI(
             conversationId,
             contactId,
             stage.id,
-            decision.collected.need || decision.reply.slice(0, 500),
+            [decision.collected.product, decision.collected.need].filter(Boolean).join(" | ").slice(0, 500) || decision.reply.slice(0, 500),
           ]
         )
       ).rows[0];
@@ -616,7 +926,9 @@ export async function processConversationWithAI(
       escalated,
       decisionId: saved.id,
       contactId,
-      opportunityId: opportunity.id,
+      opportunityId: opportunity?.id ?? null,
+      strictSalesAgent,
+      salesChannel: contact?.sales_channel ?? null,
       createdAt: saved.created_at,
     };
   } catch (error) {
@@ -641,20 +953,61 @@ export async function listAIDecisions(conversationId?: string) {
 export async function setConversationAIMode(
   conversationId: string,
   mode: "assist" | "manual",
-  actor: string
+  actor: { id?: number; email?: string | null } = {},
 ) {
   const pool = await getPool();
   if (!pool) throw new Error("Banco de dados indisponível");
-  const result = await pool.query(
-    `UPDATE crm_conversations SET ai_mode=$2,assigned_to=CASE WHEN $2='manual' THEN $3 ELSE assigned_to END WHERE id=$1 RETURNING id,ai_mode AS "aiMode",assigned_to AS "assignedTo"`,
-    [conversationId, mode, actor]
-  );
-  if (!result.rows[0]) throw new Error("Conversa não encontrada");
-  return result.rows[0];
+  return setConversationAutomationState(pool, conversationId, mode === "assist" ? "ai_active" : "automation_paused", actor);
+}
+
+async function scheduleAIHandoffCallback(
+  pool: NonNullable<Awaited<ReturnType<typeof getPool>>>,
+  conversationId: string,
+  dueAtRaw: string,
+  decision: AgentDecision & { contactId?: string | null; opportunityId?: string | null },
+  handoff: Awaited<ReturnType<typeof resolveSalesHandoff>>,
+  activation: Record<string, any>,
+) {
+  const dueAt = new Date(dueAtRaw);
+  if (!Number.isFinite(dueAt.getTime()) || dueAt.getTime() <= Date.now()) return { scheduled: false, reason: "invalid_time" };
+  const organization = await getDefaultOrganization();
+  const hours = (await pool.query(
+    `SELECT timezone,schedule FROM crm_business_hours WHERE organization_id=$1 AND active=true ORDER BY updated_at DESC LIMIT 1`,
+    [organization.id],
+  )).rows[0];
+  if (!hours || !isWithinBusinessHours(dueAt, hours.timezone || "America/Sao_Paulo", hours.schedule || {}))
+    return { scheduled: false, reason: hours ? "outside_hours" : "hours_unconfigured" };
+  const existing = (await pool.query(
+    `SELECT id FROM crm_tasks WHERE conversation_id=$1 AND due_at=$2 AND status='pending' LIMIT 1`,
+    [conversationId, dueAt],
+  )).rows[0];
+  if (existing) return { scheduled: true, duplicate: true, dueAt };
+  const title = `Retorno comercial · ${decision.collected.need || decision.intent}`.slice(0, 200);
+  const summary = [decision.intent, decision.collected.need, decision.collected.product]
+    .filter(Boolean).join(" · ").slice(0, 2000);
+  const conversationSummary = (await pool.query(
+    `SELECT string_agg(recent.direction||': '||recent.body,E'\\n' ORDER BY recent.created_at) AS summary
+     FROM (SELECT direction,body,created_at FROM crm_messages
+       WHERE evolution_instance_name=$1 AND external_key=$2 AND trim(coalesce(body,''))<>''
+       ORDER BY created_at DESC LIMIT 20) recent`,
+    [activation.evolution_instance_name, activation.external_key],
+  )).rows[0]?.summary;
+  const task = (await pool.query(
+    `INSERT INTO crm_tasks(conversation_id,opportunity_id,contact_id,title,due_at,status,assigned_to,created_by,
+       region_name,responsible_seller,handled_by,department_id,contact_phone,contact_city,business_reason,business_need,conversation_summary)
+     VALUES($1,$2,$3,$4,$5,'pending',$6,$7,$8,$9,NULL,$10,$11,$12,$13,$14,$15)
+     RETURNING id`,
+    [conversationId, decision.opportunityId ?? null, decision.contactId ?? null, title, dueAt,
+      handoff.territorialSellerEmail, activation.owner_user_id ?? null, handoff.regionName,
+      handoff.territorialSeller, handoff.departmentId, activation.phone ?? null,
+      decision.collected.city ?? null, decision.intent, decision.collected.need ?? null, conversationSummary || summary],
+  )).rows[0];
+  return { scheduled: Boolean(task?.id), dueAt };
 }
 
 export async function activatePublishedAgent(
   conversationId: string,
+  instanceName: string,
   externalKey: string,
   phone: string,
   inboundText: string,
@@ -664,12 +1017,18 @@ export async function activatePublishedAgent(
   if (!pool) return { activated: false };
   const organization = await getDefaultOrganization();
   const activation = (await pool.query(
-    `SELECT a.id,a.activation FROM crm_ai_agents a
+    `SELECT a.id,a.activation,c.evolution_owner_user_id AS owner_user_id,c.phone,
+       c.evolution_instance_name,c.external_key,c.automation_version
+     FROM crm_ai_agents a
      JOIN crm_conversations c ON c.id=$1
+     JOIN crm_ai_profile_assignments assignment ON assignment.user_id=c.evolution_owner_user_id
+       AND assignment.agent_id=a.id AND assignment.enabled=true
      WHERE a.status='published' AND a.enabled=true AND a.agent_type='triage'
        AND a.organization_id=$2
        AND a.activation->>'newMessage'='true'
        AND c.ai_mode='assist'
+       AND c.automation_authorized=true AND c.automation_state='ai_active'
+       AND c.conversation_type='individual' AND c.status<>'closed'
      ORDER BY a.updated_at DESC LIMIT 1`,
     [conversationId, organization.id]
   )).rows[0];
@@ -679,6 +1038,10 @@ export async function activatePublishedAgent(
     [conversationId, sourceMessageId]
   )).rows[0];
   if (duplicate) return { activated: false, duplicate: true };
+  const reservation = await reserveAIMessageRun(pool, {
+    conversationId, instanceName, sourceMessageId, expectedVersion: Number(activation.automation_version),
+  });
+  if (!reservation.reserved) return { activated: false, duplicate: reservation.reason === "duplicate", reason: reservation.reason };
   const configuredMaxReplies = Number(activation.activation?.maxReplies);
   const maxReplies = Number.isFinite(configuredMaxReplies) && configuredMaxReplies > 0
     ? Math.min(50, Math.trunc(configuredMaxReplies))
@@ -691,24 +1054,116 @@ export async function activatePublishedAgent(
   )).rows[0]?.count || 0);
   if (recentReplies >= maxReplies)
   {
-    await pool.query(
-      `UPDATE crm_conversations SET ai_mode='manual' WHERE id=$1`,
-      [conversationId]
-    );
-    return { activated: false, limitReached: true, handedOff: true };
+    await finishAIMessageRun(pool, reservation.runId!, "canceled", "daily_reply_limit");
+    return { activated: false, limitReached: true, handedOff: false };
   }
-  const decision = await processConversationWithAI(conversationId, "agent:auto", sourceMessageId);
-  if (!decision.reply?.trim()) return { activated: true, sent: false };
-  const result: any = await evolutionApi.sendText(phone, decision.reply.trim());
+  let decision: Awaited<ReturnType<typeof processConversationWithAI>>;
+  try {
+    decision = await processConversationWithAI(conversationId, "agent:auto", sourceMessageId, activation.id);
+  } catch (error) {
+    await finishAIMessageRun(pool, reservation.runId!, "failed", "model_or_decision_processing_failed");
+    throw error;
+  }
+  if (!decision.reply?.trim()) {
+    await finishAIMessageRun(pool, reservation.runId!, "failed", "empty_reply");
+    return { activated: true, sent: false };
+  }
+  const city = decision.collected.city?.trim();
+  const state = decision.collected.state?.trim().toUpperCase();
+  let handoff: Awaited<ReturnType<typeof resolveSalesHandoff>> | null = null;
+  if (decision.strictSalesAgent && decision.collected.qualificationReady && city && /^[A-Z]{2}$/.test(state || "")) {
+    try {
+      handoff = await resolveSalesHandoff(pool, city, state!, ["retail", "wholesale"].includes(decision.salesChannel) ? decision.salesChannel : null);
+    } catch (error) {
+      console.error("[AI handoff] territorial lookup failed; preserving AI response", error);
+    }
+  }
+  let reply = decision.reply.trim();
+  if (decision.strictSalesAgent && decision.collected.qualificationReady) {
+    if (handoff?.assignedTo) {
+      const region = handoff.regionName || city;
+      reply += `\n\nObrigado pelo contato! Vou encaminhar seu atendimento para ${handoff.transferKind === "territorial" ? `o vendedor ${handoff.assignedSellerName}, responsavel pela regiao ${region}` : `${handoff.assignedSellerName}, da equipe ${handoff.assignedDepartmentName || "Comercial"}, enquanto o vendedor da regiao ${region} estiver indisponivel`} (${city}/${state}).`;
+    } else {
+      reply += `\n\nObrigado pelo contato! ${handoff ? `Ainda nao ha um vendedor disponivel para a regiao ${city}/${state}. Vou deixar sua conversa na fila Comercial e continuar ajudando por aqui ate um vendedor assumir.` : `Nao consegui confirmar o vendedor da regiao ${city}/${state} agora. Vou manter sua conversa na fila Comercial e continuar ajudando por aqui ate um vendedor assumir.`}`;
+    }
+  }
+  if (handoff && !handoff.assignedTo) {
+    if (decision.collected.callbackAt) {
+      let callback: Awaited<ReturnType<typeof scheduleAIHandoffCallback>>;
+      try {
+        callback = await scheduleAIHandoffCallback(pool, conversationId, decision.collected.callbackAt, decision, handoff, activation);
+      } catch (error) {
+        console.error("[AI handoff] callback persistence failed; preserving AI response", error);
+        callback = { scheduled: false, reason: "persistence_error" };
+      }
+      if (callback.scheduled && callback.dueAt) {
+        reply += `\n\nRetorno agendado para ${new Date(callback.dueAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}.`;
+      } else {
+        reply += callback.reason === "outside_hours"
+          ? "\n\nAinda não agendei o retorno: esse horário está fora do expediente cadastrado. Qual outro dia e horário dentro do nosso expediente funciona melhor?"
+          : callback.reason === "hours_unconfigured"
+            ? "\n\nAinda não agendei o retorno porque o expediente comercial não está configurado no CRM. Qual outro dia e horário funciona melhor para que a equipe confirme?"
+            : "\n\nAinda não consegui confirmar o agendamento. Qual dia e horário dentro do expediente comercial funciona melhor para que a equipe retorne?";
+      }
+    } else if (!/\b(hor[aá]rio|data|retorno|consultor)\b/i.test(reply)) {
+      reply += "\n\nQual dia e horário dentro do expediente comercial funciona melhor para um consultor falar com você?";
+    }
+  }
+  const guardedSend = await sendAIReplyIfAuthorized(pool, {
+    conversationId, instanceName, sourceMessageId,
+    expectedVersion: Number(activation.automation_version), runId: reservation.runId!,
+    sendAndPersist: async () => {
+      await pool.query(
+        `INSERT INTO crm_ai_outbound_intents(conversation_id,instance_name,external_key,recipient_phone,source_message_id,body_hash)
+         VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(instance_name,source_message_id) DO UPDATE SET
+         status='sending',body_hash=excluded.body_hash,recipient_phone=excluded.recipient_phone,updated_at=now()`,
+        [conversationId, instanceName, externalKey, phone, sourceMessageId, createHash("sha256").update(reply).digest("hex")],
+      );
+      try {
+        const sent = await evolutionApi.sendText(instanceName, phone, reply) as Record<string, any>;
+        const id = sent?.key?.id ?? sent?.data?.key?.id ?? sent?.message?.key?.id ?? null;
+        await pool.query(
+          `UPDATE crm_ai_outbound_intents SET status=CASE WHEN status='observed' THEN status ELSE 'sent' END,
+           external_id=coalesce($2,external_id),updated_at=now() WHERE instance_name=$1 AND source_message_id=$3`,
+          [instanceName, id, sourceMessageId],
+        );
+        return sent;
+      } catch (error) {
+        await pool.query(
+          `UPDATE crm_ai_outbound_intents SET status='failed',updated_at=now() WHERE instance_name=$1 AND source_message_id=$2`,
+          [instanceName, sourceMessageId],
+        );
+        throw error;
+      }
+    },
+  });
+  if (!guardedSend.sent) return { activated: true, sent: false, canceled: true, reason: guardedSend.reason };
+  const result: any = guardedSend.value;
   const externalId = result?.key?.id ?? result?.data?.key?.id ?? `ai-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   await pool.query(
-    `INSERT INTO crm_messages(external_id,external_key,direction,body,raw_data,message_type)
-     VALUES($1,$2,'outbound',$3,$4,'text') ON CONFLICT(external_id) DO NOTHING`,
-    [externalId, externalKey, decision.reply.trim(), JSON.stringify({ source: "ai-agent", decisionId: decision.decisionId })]
+    `INSERT INTO crm_messages(evolution_instance_name,external_id,external_key,direction,body,raw_data,message_type)
+     VALUES($1,$2,$3,'outbound',$4,$5,'text')
+     ON CONFLICT(evolution_instance_name,external_id) DO NOTHING`,
+    [instanceName, externalId, externalKey, reply, JSON.stringify({ source: "ai-agent", decisionId: decision.decisionId, handoff })]
   );
+  const currentAssignee = handoff
+    ? (await pool.query("SELECT assigned_to FROM crm_conversations WHERE id=$1", [conversationId])).rows[0]?.assigned_to ?? null
+    : null;
   await pool.query(
-    `UPDATE crm_conversations SET last_message_at=now(),last_message_text=$2,first_responded_at=coalesce(first_responded_at,now()),waiting_since=null WHERE id=$1`,
-    [conversationId, decision.reply.trim()]
+    `UPDATE crm_conversations SET last_message_at=now(),last_message_text=$2,
+     first_responded_at=coalesce(first_responded_at,now()),waiting_since=null,
+     status=CASE WHEN $3::boolean THEN 'open' ELSE status END,
+     last_status_changed_at=CASE WHEN $3::boolean THEN now() ELSE last_status_changed_at END,
+     assigned_to=CASE WHEN $3::boolean THEN $4 ELSE assigned_to END,
+     assigned_department_id=coalesce($5::uuid,assigned_department_id) WHERE id=$1`,
+    [conversationId, reply, Boolean(handoff), handoff?.assignedTo ?? null, handoff?.departmentId ?? null]
   );
-  return { activated: true, sent: true, decisionId: decision.decisionId };
+  if (handoff) {
+    await pool.query(
+      `INSERT INTO crm_conversation_transfers(conversation_id,from_assignee,to_assignee,department_id,reason,transferred_by,transfer_kind,territorial_assignee,availability_at_transfer,transfer_result)
+       VALUES($1,$2,$3,$4,$5,'agent:auto',$6,$7,$8,$9)`,
+      [conversationId, currentAssignee, handoff.assignedTo, handoff.departmentId, `Roteamento comercial: ${city}/${state}`, handoff.transferKind, handoff.territorialSeller, handoff.availabilityAtTransfer, handoff.transferResult],
+    );
+  }
+  return { activated: true, sent: true, decisionId: decision.decisionId, handedOff: Boolean(handoff), assignedTo: handoff?.assignedTo ?? null };
 }

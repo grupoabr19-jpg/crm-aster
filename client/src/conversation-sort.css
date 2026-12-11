@@ -1,0 +1,4 @@
+.inbox-toolbar{flex-wrap:wrap}
+.inbox-toolbar>select{height:36px;max-width:145px;padding:0 7px;border:1px solid #dce2eb;border-radius:8px;background:#fff;color:#5d6b82;font-size:11px}
+.inbox-toolbar>label{min-width:100px}
+@media(max-width:500px){.inbox-toolbar{gap:4px;padding-right:10px;padding-left:10px}.inbox-toolbar>button{width:32px;height:34px}.inbox-toolbar>select{max-width:115px}}

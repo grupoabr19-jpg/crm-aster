@@ -4,6 +4,8 @@ export const users = pgTable("users", {
   id: serial("id").primaryKey(), openId: varchar("open_id", { length: 64 }).notNull().unique(),
   name: text("name"), email: varchar("email", { length: 320 }), loginMethod: varchar("login_method", { length: 64 }),
   role: varchar("role", { length: 32 }).notNull().default("user"),
+  availabilityStatus: varchar("availability_status", { length: 16 }).notNull().default("available"),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
   passwordHash: text("password_hash"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),

@@ -43,3 +43,18 @@ export const adminProcedure = t.procedure.use(
     });
   }),
 );
+
+export const managerProcedure = t.procedure.use(
+  t.middleware(async opts => {
+    const { ctx, next } = opts;
+    if (!ctx.user || (ctx.user.role !== "admin" && ctx.user.role !== "supervisor")) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "Acesso permitido somente a administradores e supervisores." });
+    }
+    return next({
+      ctx: {
+        ...ctx,
+        user: ctx.user,
+      },
+    });
+  }),
+);

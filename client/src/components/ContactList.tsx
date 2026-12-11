@@ -153,6 +153,7 @@ export default function ContactList() {
               <CustomerActions
                 key={customerId}
                 id={customerId}
+                contact={profile.data.contact}
                 phone={profile.data.contact.phone}
                 opportunities={profile.data.opportunities}
               />

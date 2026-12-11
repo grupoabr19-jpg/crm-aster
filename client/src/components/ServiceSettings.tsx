@@ -1,16 +1,18 @@
 import { trpc } from "@/lib/trpc";
 import { useEffect, useMemo, useState } from "react";
-import { AlertCircle, Bot, BriefcaseBusiness, Building2, Check, Clock3, KeyRound, MessageSquareText, QrCode, RefreshCw, Search, Settings2, ShieldCheck, Tags, Trash2, UserRound, UsersRound, Waypoints } from "lucide-react";
+import { AlertCircle, Bot, BriefcaseBusiness, Building2, Check, Clock3, KeyRound, MessageSquareText, QrCode, RefreshCw, Search, Settings2, ShieldCheck, Tags, Target, Trash2, UserRound, UsersRound, Waypoints } from "lucide-react";
 import WorkbookSettings from "./WorkbookSettings";
 import UserRoles from "./UserRoles";
+import SalesTargetsSettings from "./SalesTargetsSettings";
 import "../service-settings.css";
 
-type Section = "profile" | "preferences" | "attendants" | "departments" | "channels" | "evolution" | "hours" | "tags" | "groups" | "aiSecrets" | "import" | "security";
+type Section = "profile" | "preferences" | "attendants" | "departments" | "channels" | "evolution" | "hours" | "tags" | "groups" | "aiSecrets" | "import" | "security" | "targets";
 type Kind = "department" | "channel" | "businessHour" | "tag" | "group";
 
 const navigation: Array<{ group: string; items: Array<[Section, string, any]> }> = [
   { group: "MINHA CONTA", items: [["profile", "Perfil", UserRound], ["preferences", "Preferências pessoais", Settings2]] },
   { group: "ATENDIMENTO", items: [["attendants", "Atendentes", BriefcaseBusiness], ["departments", "Setores", UsersRound], ["channels", "Canais de atendimento", MessageSquareText], ["evolution", "WhatsApp / Evolution", MessageSquareText], ["hours", "Horários", Clock3], ["tags", "Etiquetas", Tags], ["groups", "Grupos", Waypoints]] },
+  { group: "COMERCIAL", items: [["targets", "Metas Comerciais", Target]] },
   { group: "SISTEMA", items: [["aiSecrets", "Credenciais de IA", KeyRound], ["import", "Importação de planilhas", Building2], ["security", "Credenciais de acesso", ShieldCheck]] },
 ];
 
@@ -19,7 +21,7 @@ export default function ServiceSettings() {
   const [search, setSearch] = useState("");
   const snapshot = trpc.admin.serviceAdministration.useQuery(undefined, { refetchInterval: 30_000 });
   const me = trpc.auth.me.useQuery().data;
-  const visible = navigation.map(group => ({ ...group, items: group.items.filter(([value,label]) => (value !== "evolution" || me?.role === "admin") && (value !== "security" || me?.role === "admin") && label.toLowerCase().includes(search.toLowerCase())) })).filter(group => group.items.length);
+  const visible = navigation.map(group => ({ ...group, items: group.items.filter(([value,label]) => (value !== "security" || me?.role === "admin") && (value !== "targets" || me?.role === "admin" || me?.role === "supervisor") && label.toLowerCase().includes(search.toLowerCase())) })).filter(group => group.items.length);
   return <section className={`service-settings ${section === "import" ? "is-import" : ""}`}>
     <aside className="service-settings-nav">
       <div className="settings-search"><Search size={17}/><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Pesquisar configurações"/></div>
@@ -41,42 +43,41 @@ function SettingsSection({section,data,me,refresh}:{section:Section;data:any;me:
   if(section==="evolution") return <EvolutionSettings/>;
   if(section==="profile") return <Profile data={data.users.find((u:any)=>u.id===me?.id)} refresh={refresh}/>;
   if(section==="preferences") return <Preferences data={data.users.find((u:any)=>u.id===me?.id)} refresh={refresh}/>;
-  if(section==="attendants") return <Attendants rows={data.users} refresh={refresh}/>;
+  if(section==="attendants") return <Attendants rows={data.users} refresh={refresh} isAdmin={me?.role==="admin"}/>;
   if(section==="departments") return <Entities kind="department" title="Setores" text="Organize as filas, membros e estratégia de distribuição dos atendimentos." rows={data.departments} users={data.users} refresh={refresh}/>;
   if(section==="channels") return <Entities kind="channel" title="Canais de atendimento" text="Centralize os números e canais usados pela equipe e direcione cada um para um setor." rows={data.channels} departments={data.departments} hours={data.businessHours} refresh={refresh}/>;
   if(section==="hours") return <Entities kind="businessHour" title="Horários de atendimento" text="Defina quando cada canal e equipe está disponível para responder clientes." rows={data.businessHours} refresh={refresh}/>;
   if(section==="tags") return <Entities kind="tag" title="Etiquetas" text="Classifique conversas e clientes para filtros, automações e relatórios." rows={data.tags} refresh={refresh}/>;
   if(section==="groups") return <Entities kind="group" title="Grupos" text="Agrupe atendentes para campanhas, permissões e distribuição de trabalho." rows={data.groups} users={data.users} refresh={refresh}/>;
   if(section==="aiSecrets") return <AICredentials rows={data.providers} refresh={refresh}/>;
+  if(section==="targets") return <SalesTargetsSettings/>;
   if(section==="import") return <div className="settings-import"><Header title="Importação de dados" text="Atualize a base única do CRM usada por Clientes, Funil e Radar Comercial."/><WorkbookSettings/></div>;
   return <div><Header title="Credenciais de acesso" text="Crie contas para a equipe e defina o nível de acesso adequado a cada pessoa."/><div className="settings-security-card"><ShieldCheck size={30}/><div><strong>Controle por função</strong><p>Administradores configuram a plataforma; supervisores acompanham equipes; operadores atendem as próprias filas.</p></div></div><UserRoles/></div>;
 }
 
 function EvolutionSettings() {
-  const config = trpc.evolution.config.useQuery();
-  const status = trpc.evolution.status.useQuery(undefined, { refetchInterval: 5000, refetchOnWindowFocus: true });
-  const instances = trpc.evolution.instances.useQuery(undefined, { refetchInterval: 5000, refetchOnWindowFocus: true });
+  const instance = trpc.evolution.myInstance.useQuery(undefined, { refetchOnWindowFocus: true });
+  const status = trpc.evolution.status.useQuery(undefined, { refetchInterval: 15000, refetchOnWindowFocus: true });
   const utils = trpc.useUtils();
-  const create = trpc.evolution.createInstance.useMutation();
   const connect = trpc.evolution.connectInstance.useMutation();
   const remove = trpc.evolution.deleteInstance.useMutation();
+  const syncWebhook = trpc.evolution.syncWebhook.useMutation();
   const [qrImage, setQrImage] = useState<string | null>(null);
   const [pairingCode, setPairingCode] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const instanceName = config.data?.instanceName ?? "evolution";
-  const rows = evolutionInstances(instances.data);
-  const current = rows.find(row => row.name === instanceName);
-  const connectionState = evolutionConnectionState(status.data) ?? current?.state ?? null;
+  const instanceName = instance.data?.instanceName ?? null;
+  const exists = status.data?.exists ?? false;
+  const connectionState = evolutionConnectionState(status.data?.state);
   const stateKey = connectionState?.toLowerCase();
   const connected = stateKey === "open" || stateKey === "connected" || stateKey === "online";
   const connecting = stateKey === "connecting";
-  const connectionLabel = connected ? "Conectado" : connecting ? "Conectando" : current ? "Desconectado" : "Instância não criada";
-  const connectionClass = connected ? "online" : status.error && current ? "error" : "offline";
-  const busy = create.isPending || connect.isPending || remove.isPending;
+  const connectionLabel = connected ? "Conectado" : connecting ? "Conectando" : !instanceName ? "Não configurada" : exists ? "Desconectado" : "Instância não encontrada";
+  const connectionClass = connected ? "online" : status.error ? "error" : "offline";
+  const busy = connect.isPending || remove.isPending || syncWebhook.isPending;
 
   const refresh = async () => {
-    await Promise.all([utils.evolution.status.invalidate(), utils.evolution.instances.invalidate()]);
+    await Promise.all([utils.evolution.status.invalidate(), utils.evolution.myInstance.invalidate()]);
   };
   const startConnection = async () => {
     setActionError(null);
@@ -84,13 +85,9 @@ function EvolutionSettings() {
     setQrImage(null);
     setPairingCode(null);
     try {
-      const lookup = await instances.refetch();
-      if (lookup.error) throw lookup.error;
-      if (!lookup.data) throw new Error("Não foi possível consultar as instâncias da Evolution API.");
-      if (!evolutionInstances(lookup.data).some(row => row.name === instanceName)) {
-        await create.mutateAsync({ instanceName });
-      }
-      const response = await connect.mutateAsync({ instanceName });
+      const response = await connect.mutateAsync();
+      await refresh();
+      await instance.refetch();
       const qr = evolutionQRCode(response);
       setQrImage(qr.image);
       setPairingCode(qr.code);
@@ -105,13 +102,23 @@ function EvolutionSettings() {
     setActionError(null);
     setNotice(null);
     try {
-      await remove.mutateAsync({ instanceName });
+      await remove.mutateAsync();
       setQrImage(null);
       setPairingCode(null);
       setNotice("Instância excluída. Gere um novo QR code para reconectar.");
       await refresh();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Não foi possível excluir a instância.");
+    }
+  };
+  const updateWebhook = async () => {
+    setActionError(null);
+    setNotice(null);
+    try {
+      await syncWebhook.mutateAsync();
+      setNotice("Eventos de mensagens configurados. Entrega e leitura serão registradas quando a Evolution os disponibilizar.");
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Não foi possível atualizar o webhook.");
     }
   };
 
@@ -124,28 +131,32 @@ function EvolutionSettings() {
   }, [connected]);
 
   return <div className="evolution-settings">
-    <Header title="WhatsApp / Evolution" text="Consulte a API, acompanhe a sessão do WhatsApp e reconecte lendo um novo QR code."/>
+    <Header title="Meu WhatsApp / Evolution" text="Cada perfil CRM tem uma instância própria. Conecte seu número com o QR code e suas conversas serão isoladas das demais contas."/>
     <section className="evolution-card">
       <div className="evolution-card-heading">
-        <div><strong>Instância {instanceName}</strong><p>O status é atualizado automaticamente a cada 5 segundos.</p></div>
-        <span className={`status-pill ${instances.isError ? "error" : instances.isLoading ? "" : "online"}`}>{instances.isError ? "API sem resposta" : instances.isLoading ? "Verificando API..." : "API respondendo"}</span>
+        <div><strong>{instanceName ? `Sua instância ${instanceName}` : "Sua instância ainda não foi criada"}</strong><p>O status é atualizado automaticamente a cada 5 segundos.</p></div>
+        <span className={`status-pill ${status.error ? "error" : status.isLoading ? "" : "online"}`}>{status.error ? "API sem resposta" : status.isLoading ? "Verificando API..." : "API respondendo"}</span>
       </div>
       <div className="evolution-status-row">
         <strong>Status do WhatsApp</strong>
-        <span className={`status-pill ${connectionClass}`}>{status.isLoading && !current ? "Consultando..." : connectionLabel}</span>
+        <span className={`status-pill ${connectionClass}`}>{status.isLoading || instance.isLoading ? "Consultando..." : connectionLabel}</span>
       </div>
-      {instances.error && <p className="evolution-message error" role="alert"><AlertCircle size={16}/>{instances.error.message}</p>}
-      {status.error && current && <p className="evolution-message error" role="alert"><AlertCircle size={16}/>{status.error.message}</p>}
+      {instance.error && <p className="evolution-message error" role="alert"><AlertCircle size={16}/>{instance.error.message}</p>}
+      {status.error && <p className="evolution-message error" role="alert"><AlertCircle size={16}/>{status.error.message}</p>}
       {actionError && <p className="evolution-message error" role="alert"><AlertCircle size={16}/>{actionError}</p>}
       {notice && <p className="evolution-message">{notice}</p>}
+      <p className="evolution-message">Se o celular não conseguir conectar pelo QR code, exclua a instância e faça uma nova conexão. Gere o QR code apenas uma vez e leia-o imediatamente pelo WhatsApp.</p>
       <div className="evolution-actions">
-        <button className="service-primary" onClick={() => void startConnection()} disabled={busy || config.isLoading || instances.isLoading}>
-          <QrCode size={16}/>{current ? "Gerar QR code / reconectar" : "Criar instância e gerar QR code"}
+        <button className="service-primary" onClick={() => void startConnection()} disabled={busy || instance.isLoading || status.isLoading}>
+          <QrCode size={16}/>{exists ? "Gerar QR code / reconectar" : "Criar minha instância e gerar QR code"}
         </button>
         <button className="service-secondary" onClick={() => void refresh()} disabled={busy}>
           <RefreshCw size={16}/>Atualizar status
         </button>
-        {current && <button className="entity-action danger" onClick={() => void deleteInstance()} disabled={busy}>
+        {instanceName && exists && <button className="service-secondary" onClick={() => void updateWebhook()} disabled={busy}>
+          <RefreshCw size={16}/>Atualizar eventos do webhook
+        </button>}
+        {instanceName && exists && <button className="entity-action danger" onClick={() => void deleteInstance()} disabled={busy}>
           <Trash2 size={16}/>Excluir instância
         </button>}
       </div>
@@ -186,9 +197,63 @@ function Preferences({data,refresh}:{data:any;refresh:()=>void}) {
   </div><button className="service-primary settings-save" onClick={()=>mutation.mutate({name:data.name,jobTitle:data.jobTitle||"",phone:data.phone||"",avatarUrl:data.avatarUrl||"",signature:data.signature||"",preferences})}><Check size={17}/>Salvar preferências</button></div>;
 }
 
-function Attendants({rows,refresh}:{rows:any[];refresh:()=>void}) {
-  const activeMutation=trpc.admin.setAttendantActive.useMutation({onSuccess:refresh}); const roleMutation=trpc.admin.updateRole.useMutation({onSuccess:refresh});
-  return <div><Header title="Atendentes" text="Gerencie as pessoas que atendem clientes e suas permissões."/><div className="settings-table"><div className="settings-table-head"><span>ATENDENTE</span><span>FUNÇÃO</span><span>ÚLTIMO ACESSO</span><span>STATUS</span></div>{rows.map(row=><div className="settings-table-row" key={row.id}><div className="settings-user"><span>{initials(row.name||row.email)}</span><div><strong>{row.name||row.email}</strong><small>{row.email}</small></div></div><select value={row.role} onChange={e=>roleMutation.mutate({id:row.id,role:e.target.value as any})}><option value="admin">Administrador</option><option value="supervisor">Supervisor</option><option value="operator">Operador</option></select><span>{row.lastSignedIn?new Date(row.lastSignedIn).toLocaleString("pt-BR"):"Nunca"}</span><button className={`status-pill ${row.active?"online":"offline"}`} onClick={()=>activeMutation.mutate({userId:row.id,active:!row.active})}>{row.active?"Ativo":"Desativado"}</button></div>)}</div></div>;
+function Attendants({rows,refresh,isAdmin}:{rows:any[];refresh:()=>void;isAdmin:boolean}) {
+  const activeMutation=trpc.admin.setAttendantActive.useMutation({onSuccess:refresh});
+  const roleMutation=trpc.admin.updateRole.useMutation({onSuccess:refresh});
+  const agents=trpc.ai.studio.useQuery(undefined,{enabled:isAdmin});
+  const assignments=trpc.ai.assignments.useQuery(undefined,{enabled:isAdmin});
+  const [assignmentError,setAssignmentError]=useState<string|null>(null);
+  const assign=trpc.ai.assignAgent.useMutation({
+    onSuccess:async()=>{
+      setAssignmentError(null);
+      await Promise.all([assignments.refetch(),refresh()]);
+    },
+    onError:error=>setAssignmentError(error.message),
+  });
+  const availableAgents=agents.data?.agents.filter((agent:any)=>
+    agent.agentType==="triage"&&agent.status==="published"&&agent.enabled
+  )??[];
+  const assignmentByUser=new Map<number,any>(
+    (assignments.data??[]).map((assignment:any):[number,any]=>[assignment.userId,assignment])
+  );
+  return <div>
+    <Header title="Atendentes" text="Gerencie funções, agentes de IA e permissões de atendimento."/>
+    <p className="settings-assignment-description">
+      Vincule um agente publicado de triagem a cada atendente. Após atribuir ou trocar o agente, a automação deve ser ativada em Conversas.
+    </p>
+    {isAdmin&&agents.data&&!availableAgents.length&&<p className="settings-assignment-hint">Nenhum agente de triagem publicado e ativo. Publique um em Agentes de IA para habilitar a seleção.</p>}
+    {(assignmentError||assignments.error||agents.error)&&<p className="settings-assignment-error" role="alert">
+      {assignmentError||assignments.error?.message||agents.error?.message}
+    </p>}
+    <div className="settings-table">
+      <div className="settings-table-head">
+        <span>ATENDENTE</span><span>FUNÇÃO</span><span>AGENTE DE IA</span><span>ÚLTIMO ACESSO</span><span>STATUS</span>
+      </div>
+      {rows.map((row:any)=>{
+        const assignment=assignmentByUser.get(row.id);
+        const selectedAgent=agents.data?.agents.find((agent:any)=>agent.id===assignment?.agentId);
+        const selectedAvailable=availableAgents.some((agent:any)=>agent.id===assignment?.agentId);
+        return <div className="settings-table-row" key={row.id}>
+          <div className="settings-user"><span>{initials(row.name||row.email)}</span><div><strong>{row.name||row.email}</strong><small>{row.email}</small></div></div>
+          <select value={row.role} disabled={!isAdmin||roleMutation.isPending} onChange={e=>roleMutation.mutate({id:row.id,role:e.target.value as any})}>
+            <option value="admin">Administrador</option><option value="supervisor">Supervisor</option><option value="operator">Operador</option>
+          </select>
+          {isAdmin?<select
+            aria-label={`Agente de IA para ${row.name||row.email}`}
+            value={assignment?.agentId||""}
+            disabled={!row.active||assign.isPending||assignments.isLoading||agents.isLoading||Boolean(assignments.error)||Boolean(agents.error)||(!availableAgents.length&&!assignment?.agentId)}
+            onChange={e=>{setAssignmentError(null);assign.mutate({userId:row.id,agentId:e.target.value||null});}}
+          >
+            <option value="">{assignments.isLoading?"Carregando...":"Sem agente"}</option>
+            {selectedAgent&&!selectedAvailable&&<option value={selectedAgent.id} disabled>{selectedAgent.name} · indisponível</option>}
+            {availableAgents.map((agent:any)=><option value={agent.id} key={agent.id}>{agent.name}</option>)}
+          </select>:<span>—</span>}
+          <span>{row.lastSignedIn?new Date(row.lastSignedIn).toLocaleString("pt-BR"):"Nunca"}</span>
+          <button className={`status-pill ${row.active?"online":"offline"}`} disabled={!isAdmin||activeMutation.isPending} onClick={()=>activeMutation.mutate({userId:row.id,active:!row.active})}>{row.active?"Ativo":"Desativado"}</button>
+        </div>;
+      })}
+    </div>
+  </div>;
 }
 
 function Entities({kind,title,text,rows,users=[],departments=[],hours=[],refresh}:{kind:Kind;title:string;text:string;rows:any[];users?:any[];departments?:any[];hours?:any[];refresh:()=>void}) {
@@ -224,10 +289,6 @@ function roleLabel(role:string) { return role==="admin"?"Administrador":role==="
 function channelColor(status:string) { return status==="online"?"#28a56b":"#a3adbd"; }
 function asRecord(value:unknown):Record<string,unknown>{return typeof value==="object"&&value!==null&&!Array.isArray(value)?value as Record<string,unknown>:{};}
 function firstString(...values:unknown[]):string|null{return values.find((value):value is string=>typeof value==="string"&&value.length>0)??null;}
-function evolutionInstances(value:unknown):Array<{name:string;state:string|null}>{
-  const root=asRecord(value), list=Array.isArray(value)?value:Array.isArray(root.instances)?root.instances:Array.isArray(root.data)?root.data:[];
-  return list.flatMap(entry=>{const item=asRecord(entry),instance=asRecord(item.instance),name=firstString(item.name,item.instanceName,instance.instanceName,instance.name);return name?[{name,state:firstString(item.connectionStatus,item.state,instance.state,instance.connectionStatus)}]:[];});
-}
 function evolutionConnectionState(value:unknown):string|null{
   const root=asRecord(value),instance=asRecord(root.instance),data=asRecord(root.data);
   return firstString(instance.state,instance.connectionStatus,root.state,root.connectionStatus,data.state);
